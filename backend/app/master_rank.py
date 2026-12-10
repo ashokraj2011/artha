@@ -2,7 +2,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from .cache import get_latest_scan
+from .cache import get_latest_scan, get_portfolio_state
 from .portfolio import get_holding_map, get_portfolio_audit
 from .predictor import get_latest_ml_prediction
 from .sectors import get_sector_rotation
@@ -55,6 +55,12 @@ def compute_master_leaderboard() -> dict[str, Any]:
         ml_base_rate = (ml_data.get("backtest") or {}).get("base_rate_pct")
         for p in ml_data["predictions"]:
             ml_map[p["symbol"].upper()] = p
+
+    # NIFTY 100 qtmath Quant lookup (instant cached read)
+    quant_data = get_portfolio_state("nifty100_quant_lab_v1") or {}
+    quant_map: dict[str, dict[str, Any]] = {}
+    for qs in quant_data.get("stocks") or []:
+        quant_map[str(qs.get("symbol", "")).upper()] = qs
 
     # Unified candidate pool from latest NIFTY scan + ML predictions
     pool_by_sym: dict[str, dict[str, Any]] = {}
@@ -169,15 +175,33 @@ def compute_master_leaderboard() -> dict[str, Any]:
             sent_mentions = 0
             sent_catalysts = []
 
-        # Default 7-Pillar Balanced Quant Master Score (22 / 18 / 18 / 14 / 9 / 9 / 10)
+        # Pillar 8: qtmath Quantitative Edge (Kelly + PSR + GARCH Squeeze + Low Drag)
+        qs = quant_map.get(sym)
+        if qs:
+            p_quant = round(max(0.0, min(100.0, float(qs.get("quant_score", 55.0)))), 1)
+            quant_psr = float(qs.get("psr_pct", 50.0))
+            quant_kelly = float(qs.get("capped_alloc_pct", 0.0))
+            quant_regime = str(qs.get("ts_regime", "Balanced"))
+            quant_vol_regime = str(qs.get("vol_regime", "Normal Vol"))
+            has_quant = True
+        else:
+            p_quant = 55.0
+            quant_psr = None
+            quant_kelly = None
+            quant_regime = None
+            quant_vol_regime = None
+            has_quant = False
+
+        # 8-Pillar Balanced Institutional Master Score (19 / 16 / 16 / 14 / 12 / 8 / 8 / 7 = 100%)
         master_score = round(
-            0.22 * p_chart
-            + 0.18 * p_rr
-            + 0.18 * p_quality
+            0.19 * p_chart
+            + 0.16 * p_rr
+            + 0.16 * p_quality
             + 0.14 * p_ml
-            + 0.09 * p_sector
-            + 0.09 * p_fit
-            + 0.10 * p_sentiment,
+            + 0.12 * p_quant
+            + 0.08 * p_sector
+            + 0.08 * p_fit
+            + 0.07 * p_sentiment,
             1,
         )
 
@@ -217,6 +241,12 @@ def compute_master_leaderboard() -> dict[str, Any]:
                 "ml_edge_pct": ml_edge,
                 "ml_ev_pct": ml_ev,
                 "has_ml": has_ml,
+                "quant_score": p_quant if has_quant else None,
+                "quant_psr_pct": quant_psr,
+                "quant_kelly_pct": quant_kelly,
+                "quant_regime": quant_regime,
+                "quant_vol_regime": quant_vol_regime,
+                "has_quant": has_quant,
                 "sentiment_label": sent_label,
                 "sentiment_mentions": sent_mentions,
                 "sentiment_catalysts": sent_catalysts,
@@ -226,6 +256,7 @@ def compute_master_leaderboard() -> dict[str, Any]:
                     "rr": p_rr,
                     "quality": p_quality,
                     "ml": p_ml,
+                    "quant": p_quant,
                     "sector": p_sector,
                     "fit": p_fit,
                     "sentiment": round(p_sentiment, 1),

@@ -546,8 +546,9 @@ def get_stock_deep_dive(symbol: str, min_swing_pct: float = 5.0) -> Optional[dic
         latest_ml = get_latest_ml_prediction()
         if latest_ml and latest_ml.get("predictions"):
             for pred in latest_ml["predictions"]:
-                if pred.get("symbol") == clean_sym and pred.get("win_probability") is not None:
-                    ai_prob_prior = float(pred["win_probability"]) / 100.0
+                wp = pred.get("ml_win_prob_pct") if pred.get("ml_win_prob_pct") is not None else pred.get("win_probability")
+                if pred.get("symbol") == clean_sym and wp is not None:
+                    ai_prob_prior = float(wp) / 100.0
                     break
     except Exception:
         ai_prob_prior = None

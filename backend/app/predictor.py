@@ -11,7 +11,9 @@ from typing import Any, Optional
 import joblib
 import numpy as np
 import pandas as pd
+import qtmath as qm
 import yfinance as yf
+from scipy import stats as scipy_stats
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
@@ -59,6 +61,13 @@ FEATURE_COLS = [
     "weekly_ema_spread",
     "ret_126d",
     "vol_contraction",
+    # qtmath causal quantitative features (Levels 2, 5, 6, 10)
+    "garch_vol_ratio",
+    "autocorr_40d_lag1",
+    "autocorr_60d_lag5",
+    "rolling_sharpe_63d",
+    "vol_drag_63d",
+    "nifty_hmm_stress_prob",
 ]
 
 FEATURE_LABELS = {
@@ -93,6 +102,12 @@ FEATURE_LABELS = {
     "weekly_ema_spread": "Weekly 10/20 EMA Stack (MTF)",
     "ret_126d": "6-Month Intermediate Momentum",
     "vol_contraction": "VCP Volatility Contraction",
+    "garch_vol_ratio": "GARCH(1,1) Vol Squeeze Ratio (qtmath)",
+    "autocorr_40d_lag1": "40D Serial Autocorrelation AC(1) (qtmath)",
+    "autocorr_60d_lag5": "60D Weekly Autocorrelation AC(5) (qtmath)",
+    "rolling_sharpe_63d": "63D Rolling Sharpe Ratio (qtmath)",
+    "vol_drag_63d": "63D Volatility Compounding Drag (qtmath)",
+    "nifty_hmm_stress_prob": "NIFTY HMM Stress Regime Prob (qtmath)",
 }
 
 SLIPPAGE_PCT = 0.25  # 0.25% round-trip NSE STT + brokerage + slippage
@@ -128,6 +143,23 @@ def _prepare_macro_frame(nsei_df: pd.DataFrame, vix_df: Optional[pd.DataFrame]) 
     else:
         macro["vix_level"] = 15.0
         macro["vix_chg_10d"] = 0.0
+
+    # Strictly causal 2-State Gaussian HMM NIFTY Stress Probability (qtmath Level 10)
+    # Fit strictly on earliest 40% (pre-OOS) and filter forward causally so zero look-ahead leaks into test folds!
+    try:
+        n_log_ret = np.log(c / c.shift(1)).replace([np.inf, -np.inf], np.nan).fillna(0.0).to_numpy(dtype=float)
+        if len(n_log_ret) >= 180:
+            fit_end = max(120, int(len(n_log_ret) * 0.40))
+            P_hmm, mu_hmm, sd_hmm, _ = qm.research.fit_gaussian_hmm(
+                n_log_ret[:fit_end], n_states=2, n_iter=60, seed=42
+            )
+            filt = qm.research.hmm_filter(n_log_ret, P_hmm, mu_hmm, sd_hmm)
+            stress_idx = 0 if sd_hmm[0] >= sd_hmm[1] else 1
+            macro["nifty_hmm_stress_prob"] = filt[:, stress_idx] * 100.0
+        else:
+            macro["nifty_hmm_stress_prob"] = 15.0
+    except Exception:
+        macro["nifty_hmm_stress_prob"] = 15.0
 
     return macro
 
@@ -227,6 +259,25 @@ def _compute_stock_features_and_labels(
     feat["rs_63d"] = feat["ret_63d"] - m_aligned["nifty_ret_63d"]
     feat["vol_ratio_20d"] = (vol / vol_sma20).clip(0, 8)
     feat["up_down_vol_20d"] = (up_vol / dn_vol).fillna(1.0).clip(0.2, 5.0)
+
+    # Strictly causal qtmath quantitative features (Levels 2, 5, 6, 10)
+    log_ret = np.log(close / close.shift(1)).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    lr_arr = log_ret.to_numpy(dtype=float)
+    try:
+        garch_var = qm.time_series.garch_variance_path(lr_arr, omega=1e-6, alpha=0.07, beta=0.90)
+        garch_sd = pd.Series(np.sqrt(np.maximum(garch_var, 1e-10)), index=feat.index)
+    except Exception:
+        garch_sd = log_ret.rolling(20).std().fillna(0.015)
+    realized_63d_sd = log_ret.rolling(63, min_periods=20).std().replace(0, np.nan)
+    feat["garch_vol_ratio"] = (garch_sd / realized_63d_sd).fillna(1.0).clip(0.4, 2.5)
+    feat["autocorr_40d_lag1"] = log_ret.rolling(40, min_periods=20).corr(log_ret.shift(1)).fillna(0.0).clip(-0.6, 0.6)
+    feat["autocorr_60d_lag5"] = log_ret.rolling(60, min_periods=25).corr(log_ret.shift(5)).fillna(0.0).clip(-0.6, 0.6)
+    rf_daily = 0.07 / 252.0
+    roll_mu = (log_ret - rf_daily).rolling(63, min_periods=20).mean()
+    feat["rolling_sharpe_63d"] = ((roll_mu / realized_63d_sd) * math.sqrt(252.0)).fillna(0.0).clip(-4.0, 5.0)
+    ann_var_63d = (realized_63d_sd ** 2) * 252.0
+    feat["vol_drag_63d"] = (0.5 * ann_var_63d * 100.0).fillna(2.0).clip(0.0, 25.0)
+    feat["nifty_hmm_stress_prob"] = m_aligned.get("nifty_hmm_stress_prob", pd.Series(15.0, index=feat.index)).fillna(15.0)
 
     # Placeholder cross-sectional ranks (filled per-date across NIFTY 100 after concat)
     feat["rs_21d_rank"] = 50.0
@@ -462,6 +513,43 @@ def _simulate_oos_portfolio(
     profit_factor = round(gross_win / gross_loss, 2) if gross_loss > 0 else (9.99 if gross_win > 0 else 0.0)
     nifty_total_ret = round(((float(nifty_aligned.iloc[-1]) / n0) - 1.0) * 100.0, 1) if n0 > 0 else 0.0
 
+    # Level 2 & 10 qtmath Statistical Self-Audit on OOS Simulated Trade Returns
+    quant_audit: dict[str, Any] = {
+        "trade_sharpe": 0.0,
+        "t_stat": 0.0,
+        "p_value": 1.0,
+        "psr_pct": 50.0,
+        "dsr_pct": 50.0,
+        "kelly_fraction_pct": 0.0,
+        "statistically_significant": False,
+    }
+    if total_trades >= 10:
+        arr = np.asarray(closed_rets, dtype=float)
+        sd_r = float(np.std(arr, ddof=1))
+        if sd_r > 1e-6:
+            sr_trade = float(np.mean(arr)) / sd_r
+            skew_r = float(scipy_stats.skew(arr))
+            kurt_r = float(scipy_stats.kurtosis(arr, fisher=False))
+            t_st = float(qm.statistics.sharpe_t_stat(sr_trade, total_trades))
+            p_v = float(qm.statistics.sharpe_p_value(sr_trade, total_trades, two_sided=True))
+            psr_v = float(qm.research.probabilistic_sharpe_ratio(sr_trade, 0.0, total_trades, skew=skew_r, kurtosis=kurt_r))
+            dsr_v = float(
+                qm.research.deflated_sharpe_ratio(sr_trade, n_trials=8, sr_std=0.05, n_obs=total_trades, skew=skew_r, kurtosis=kurt_r)
+            )
+            wins_arr = arr[arr > 0]
+            loss_arr = arr[arr <= 0]
+            payoff_b = (float(np.mean(wins_arr)) / abs(float(np.mean(loss_arr)))) if (len(wins_arr) > 0 and len(loss_arr) > 0) else 1.2
+            k_frac = float(np.clip(qm.risk.kelly_bet_fraction(wins / total_trades, max(0.3, payoff_b)), 0.0, 0.50))
+            quant_audit = {
+                "trade_sharpe": round(sr_trade, 2),
+                "t_stat": round(t_st, 2),
+                "p_value": round(p_v, 4),
+                "psr_pct": round(psr_v * 100.0, 1),
+                "dsr_pct": round(dsr_v * 100.0, 1),
+                "kelly_fraction_pct": round(k_frac * 50.0, 1),  # Half-Kelly %
+                "statistically_significant": bool(p_v <= 0.05 and dsr_v >= 0.75),
+            }
+
     return {
         "trades": total_trades,
         "win_rate_pct": win_rate,
@@ -471,6 +559,7 @@ def _simulate_oos_portfolio(
         "nifty_return_pct": nifty_total_ret,
         "max_drawdown_pct": round(max_dd, 1),
         "prob_threshold_pct": round(prob_threshold * 100.0, 1),
+        "quant_audit": quant_audit,
         "equity_curve": curve,
     }
 
@@ -499,8 +588,10 @@ def _explain_stock_drivers(
                 txt = f"{label}: {val:.0f}th pct"
             elif fname in ("rsi14", "rsi5"):
                 txt = f"{label} at {val:.1f}"
-            elif fname in ("vol_ratio_20d", "up_down_vol_20d"):
+            elif fname in ("vol_ratio_20d", "up_down_vol_20d", "garch_vol_ratio"):
                 txt = f"{label}: {val:.2f}x"
+            elif fname in ("autocorr_40d_lag1", "autocorr_60d_lag5", "rolling_sharpe_63d"):
+                txt = f"{label}: {val:+.2f}"
             else:
                 txt = f"{label}: {val:+.1f}%"
             scored.append((contrib, txt))
@@ -900,6 +991,17 @@ class PredictorJobManager:
 
                 drivers = _explain_stock_drivers(live_rows[sym], medians, stds, imp_pairs, corr_signs)
 
+                # Live qtmath Kelly Sizing & Quant Regime from calibrated ML probability + chart R:R
+                rr_val = max(0.5, float(tech["risk_reward"]))
+                full_k = float(np.clip(qm.risk.kelly_bet_fraction(p, rr_val), 0.0, 0.50))
+                kelly_alloc = round(min(full_k * 50.0, 15.0), 1)  # Half-Kelly capped at 15%
+                lr_row = live_rows[sym]
+                ac1_live = float(lr_row.get("autocorr_40d_lag1", 0.0))
+                garch_r_live = float(lr_row.get("garch_vol_ratio", 1.0))
+                vol_drag_live = float(lr_row.get("vol_drag_63d", 2.0))
+                serial_regime = "Trending" if ac1_live >= 0.045 else ("Mean-Reverting" if ac1_live <= -0.045 else "Balanced")
+                vol_squeeze_flag = "Vol Squeeze" if garch_r_live <= 0.88 else ("Vol Expanding" if garch_r_live >= 1.12 else "Normal Vol")
+
                 predictions.append(
                     {
                         "symbol": sym,
@@ -915,6 +1017,11 @@ class PredictorJobManager:
                         "ml_win_prob_pct": prob_pct,
                         "ml_edge_pct": edge_pct,
                         "expected_value_pct": ev_pct,
+                        "kelly_alloc_pct": kelly_alloc,
+                        "garch_vol_ratio": round(garch_r_live, 2),
+                        "serial_regime": serial_regime,
+                        "vol_regime": vol_squeeze_flag,
+                        "vol_drag_pct": round(vol_drag_live, 2),
                         "ai_conviction": conviction,
                         "conviction_rank": conv_rank,
                         "target_price": round(tech["price"] * (1.0 + target_pct / 100.0), 2),

@@ -331,6 +331,42 @@ export function AiPredictorSection({
               </div>
             </div>
 
+            {/* qtmath Statistical Self-Audit Strip (DSR, PSR, p-Value & Backtest Half-Kelly) */}
+            {bt.simulation.quant_audit && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-500/30 bg-indigo-950/15 px-4 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-md bg-indigo-500/20 px-2 py-0.5 font-mono-num text-[10px] font-bold uppercase tracking-wider text-indigo-200">
+                    qtmath ML Self-Audit (41 Features · 6 Causal Quant)
+                  </span>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                      bt.simulation.quant_audit.statistically_significant
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                        : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                    }`}
+                  >
+                    {bt.simulation.quant_audit.statistically_significant
+                      ? 'Statistically Significant OOS Edge'
+                      : 'Moderate OOS Confidence'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 font-mono-num text-[11px]">
+                  <span className="text-slate-300">
+                    PSR <strong className="text-cyan-300">{bt.simulation.quant_audit.psr_pct.toFixed(1)}%</strong>
+                  </span>
+                  <span className="text-slate-300">
+                    DSR (8x) <strong className="text-indigo-300">{bt.simulation.quant_audit.dsr_pct.toFixed(1)}%</strong>
+                  </span>
+                  <span className="text-slate-300">
+                    t-Stat <strong className="text-white">{bt.simulation.quant_audit.t_stat.toFixed(2)}</strong> (p={bt.simulation.quant_audit.p_value.toFixed(4)})
+                  </span>
+                  <span className="text-slate-300">
+                    Half-Kelly <strong className="text-emerald-300">{bt.simulation.quant_audit.kelly_fraction_pct.toFixed(1)}%</strong>
+                  </span>
+                </div>
+              </div>
+            )}
+
             {/* Visual Proof: Equity Curve + Probability Bucket Calibration + Top Features */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
               <div className="lg:col-span-6">
@@ -720,10 +756,16 @@ export function AiPredictorSection({
                     </td>
 
                     <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono-num text-xs font-bold">
-                      <span className={item.expected_value_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                      <div className={item.expected_value_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
                         {item.expected_value_pct >= 0 ? '+' : ''}
                         {item.expected_value_pct.toFixed(2)}%
-                      </span>
+                      </div>
+                      {item.kelly_alloc_pct !== undefined && (
+                        <div className="mt-0.5 text-[10px] font-semibold text-indigo-300">
+                          Kelly {item.kelly_alloc_pct.toFixed(1)}%
+                          {item.vol_regime === 'Vol Squeeze' ? ' · Squeeze' : ''}
+                        </div>
+                      )}
                     </td>
 
                     <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono-num text-[11px]">

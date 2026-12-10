@@ -16,6 +16,7 @@ interface PillarWeights {
   rr: number
   quality: number
   ml: number
+  quant: number
   sector: number
   fit: number
   sentiment: number
@@ -25,32 +26,32 @@ const PRESETS: { id: string; label: string; desc: string; weights: PillarWeights
   {
     id: 'balanced',
     label: 'Balanced Quant',
-    desc: '22% Chart · 18% R:R · 18% Quality · 14% ML · 9% Sector · 9% Fit · 10% News/Buzz',
-    weights: { chart: 22, rr: 18, quality: 18, ml: 14, sector: 9, fit: 9, sentiment: 10 },
+    desc: '19% Chart · 16% R:R · 16% Quality · 14% ML · 12% Quant · 8% Sector · 8% Fit · 7% Buzz',
+    weights: { chart: 19, rr: 16, quality: 16, ml: 14, quant: 12, sector: 8, fit: 8, sentiment: 7 },
   },
   {
     id: 'rr',
     label: 'Max Risk : Reward',
-    desc: 'Asymmetric swing upside focus',
-    weights: { chart: 18, rr: 32, quality: 15, ml: 13, sector: 8, fit: 6, sentiment: 8 },
+    desc: 'Asymmetric swing upside + Kelly quant edge',
+    weights: { chart: 16, rr: 30, quality: 14, ml: 12, quant: 10, sector: 6, fit: 6, sentiment: 6 },
   },
   {
     id: 'momentum',
-    label: 'AI + Sector + Buzz',
-    desc: 'Leading sectors + ML edge + Live bullish catalysts',
-    weights: { chart: 15, rr: 12, quality: 13, ml: 22, sector: 18, fit: 5, sentiment: 15 },
+    label: 'AI + Quant + Sector',
+    desc: 'Leading sectors + AI ML + qtmath PSR & Vol Squeeze',
+    weights: { chart: 14, rr: 10, quality: 12, ml: 20, quant: 18, sector: 14, fit: 4, sentiment: 8 },
   },
   {
     id: 'quality',
     label: 'Blue-Chip Quality',
     desc: 'Strongest Screener results & reputation',
-    weights: { chart: 18, rr: 14, quality: 34, ml: 10, sector: 8, fit: 8, sentiment: 8 },
+    weights: { chart: 16, rr: 12, quality: 32, ml: 10, quant: 10, sector: 6, fit: 8, sentiment: 6 },
   },
   {
     id: 'diversify',
     label: 'Portfolio Diversifier',
     desc: 'Prioritize fresh underweight sectors',
-    weights: { chart: 18, rr: 14, quality: 18, ml: 10, sector: 10, fit: 22, sentiment: 8 },
+    weights: { chart: 16, rr: 12, quality: 16, ml: 10, quant: 10, sector: 8, fit: 22, sentiment: 6 },
   },
 ]
 
@@ -115,7 +116,7 @@ export function MasterLeaderboard({
   }
 
   const weightSum =
-    weights.chart + weights.rr + weights.quality + weights.ml + weights.sector + weights.fit + weights.sentiment || 1
+    weights.chart + weights.rr + weights.quality + weights.ml + weights.quant + weights.sector + weights.fit + weights.sentiment || 1
 
   const ranked = useMemo(() => {
     const raw = data?.items ?? []
@@ -131,11 +132,13 @@ export function MasterLeaderboard({
       })
       .map((item) => {
         const pSent = item.pillars.sentiment ?? 55
+        const pQuant = item.pillars.quant ?? 55
         const dynamicScore =
           (weights.chart * item.pillars.chart +
             weights.rr * item.pillars.rr +
             weights.quality * item.pillars.quality +
             weights.ml * item.pillars.ml +
+            weights.quant * pQuant +
             weights.sector * item.pillars.sector +
             weights.fit * item.pillars.fit +
             weights.sentiment * pSent) /
@@ -266,13 +269,14 @@ export function MasterLeaderboard({
 
       {/* Custom Weight Sliders (Collapsible) */}
       {showSliders && (
-        <div className="mt-3 grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 sm:grid-cols-4 lg:grid-cols-7">
+        <div className="mt-3 grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 sm:grid-cols-4 lg:grid-cols-8">
           {(
             [
               ['chart', 'Chart + Weekly', 'text-sky-400'],
               ['rr', 'Risk : Reward', 'text-emerald-400'],
               ['quality', 'Results & Rep', 'text-teal-300'],
               ['ml', 'AI ML Edge', 'text-violet-300'],
+              ['quant', 'qtmath Quant', 'text-cyan-300'],
               ['sector', 'Sector Rotation', 'text-amber-300'],
               ['fit', 'Portfolio Fit', 'text-indigo-300'],
               ['sentiment', 'News & Buzz', 'text-orange-300'],
@@ -375,12 +379,13 @@ export function MasterLeaderboard({
                   </div>
                 </div>
 
-                {/* 7-Pillar Mini Breakdown */}
+                {/* 8-Pillar Mini Breakdown */}
                 <div className="mt-3 grid grid-cols-4 gap-x-2.5 gap-y-2">
                   <PillarTinyBar label="Chart+W" value={stock.pillars.chart} color="bg-sky-400" />
                   <PillarTinyBar label="R:R" value={stock.pillars.rr} color="bg-emerald-400" />
                   <PillarTinyBar label="Quality" value={stock.pillars.quality} color="bg-teal-400" />
                   <PillarTinyBar label="AI ML" value={stock.pillars.ml} color="bg-violet-400" />
+                  <PillarTinyBar label="Quant" value={stock.pillars.quant ?? 55} color="bg-cyan-400" />
                   <PillarTinyBar label="Sector" value={stock.pillars.sector} color="bg-amber-400" />
                   <PillarTinyBar label="Port Fit" value={stock.pillars.fit} color="bg-indigo-400" />
                   <PillarTinyBar label="News/Buzz" value={stock.pillars.sentiment ?? 55} color="bg-orange-400" />
@@ -418,6 +423,7 @@ export function MasterLeaderboard({
                   <th className="px-2.5 py-2.5 text-center">Chart+W</th>
                   <th className="px-2.5 py-2.5 text-center">Quality</th>
                   <th className="px-2.5 py-2.5 text-center">AI ML</th>
+                  <th className="px-2.5 py-2.5 text-center">Quant</th>
                   <th className="px-2.5 py-2.5 text-center">Sector</th>
                   <th className="px-2.5 py-2.5 text-center">Buzz</th>
                   <th className="px-2.5 py-2.5 text-center">Port Fit</th>
@@ -482,6 +488,21 @@ export function MasterLeaderboard({
                     <td className="px-2.5 py-2.5 text-center">
                       {item.has_ml && item.ml_win_prob_pct !== null ? (
                         <span className="text-violet-300 font-bold">{item.ml_win_prob_pct.toFixed(0)}%</span>
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
+                    </td>
+
+                    <td className="px-2.5 py-2.5 text-center">
+                      {item.has_quant && item.quant_score != null ? (
+                        <div title={`PSR ${item.quant_psr_pct?.toFixed(0) ?? '—'}% · ${item.quant_regime ?? ''} · ${item.quant_vol_regime ?? ''}`}>
+                          <span className={`font-bold ${item.quant_score >= 78 ? 'text-cyan-300' : 'text-slate-200'}`}>
+                            {item.quant_score.toFixed(0)}
+                          </span>
+                          {item.quant_vol_regime === 'Vol Squeeze' && (
+                            <div className="font-sans text-[9px] font-semibold text-emerald-400">Squeeze</div>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-slate-600">—</span>
                       )}

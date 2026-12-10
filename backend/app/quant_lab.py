@@ -887,7 +887,7 @@ def compute_nifty100_quant_lab(force_refresh: bool = False) -> dict[str, Any]:
         if latest_ml and latest_ml.get("predictions"):
             for pred in latest_ml["predictions"]:
                 sym = pred.get("symbol")
-                wp = pred.get("win_probability")
+                wp = pred.get("ml_win_prob_pct") if pred.get("ml_win_prob_pct") is not None else pred.get("win_probability")
                 if sym and wp is not None:
                     ml_prob_map[str(sym).upper()] = float(wp) / 100.0
     except Exception:

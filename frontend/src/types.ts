@@ -568,6 +568,15 @@ export interface MlBacktestReport {
     nifty_return_pct: number
     max_drawdown_pct: number
     prob_threshold_pct: number
+    quant_audit?: {
+      trade_sharpe: number
+      t_stat: number
+      p_value: number
+      psr_pct: number
+      dsr_pct: number
+      kelly_fraction_pct: number
+      statistically_significant: boolean
+    }
     equity_curve: MlEquityPoint[]
   }
   elapsed_seconds: number
@@ -587,6 +596,11 @@ export interface MlPredictionItem {
   ml_win_prob_pct: number
   ml_edge_pct: number
   expected_value_pct: number
+  kelly_alloc_pct?: number
+  garch_vol_ratio?: number
+  serial_regime?: string
+  vol_regime?: string
+  vol_drag_pct?: number
   ai_conviction: 'High Conviction' | 'Positive Edge' | 'Neutral / Skip'
   conviction_rank: number
   target_price: number
@@ -807,6 +821,12 @@ export interface MasterRankItem {
   ml_edge_pct: number | null
   ml_ev_pct: number | null
   has_ml: boolean
+  quant_score?: number | null
+  quant_psr_pct?: number | null
+  quant_kelly_pct?: number | null
+  quant_regime?: string | null
+  quant_vol_regime?: string | null
+  has_quant?: boolean
   sentiment_label?: string
   sentiment_mentions?: number
   sentiment_catalysts?: string[]
@@ -816,6 +836,7 @@ export interface MasterRankItem {
     rr: number
     quality: number
     ml: number
+    quant?: number
     sector: number
     fit: number
     sentiment?: number
