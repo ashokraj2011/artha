@@ -1,0 +1,363 @@
+import logging
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from .cache import get_latest_scan, init_db
+from .cfa import compute_portfolio_cfa_risk
+from .dark_horses import dark_horses_manager
+from .master_rank import compute_master_leaderboard
+from .portfolio import (
+    ensure_default_portfolio,
+    get_portfolio_audit,
+    get_portfolio_snapshot,
+    import_portfolio_text,
+    portfolio_manager,
+)
+from .predictor import get_latest_ml_prediction, predictor_manager
+from .quant_lab import compute_portfolio_quant_lab, price_option_hedge
+from .scanner import get_market_pulse, get_stock_deep_dive, scan_manager
+from .sectors import get_sector_rotation
+from .sell_engine import compute_portfolio_sell_plan
+from .sentiment import get_market_buzz, save_x_bearer_token
+from .smart_money import smart_money_manager
+from .universe import list_universes
+from .watchlist import (
+    add_watchlist_item,
+    delete_watchlist_item,
+    list_watchlist_live,
+    update_watchlist_item,
+)
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+app = FastAPI(
+    title="NIFTY Swing Radar API",
+    description="Technical + Fundamental Swing Trade Scanner for NSE NIFTY 50/100/200/500 stocks",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    init_db()
+    ensure_default_portfolio()
+
+
+class ScanRequest(BaseModel):
+    universe: str = Field(default="nifty200", description="nifty50 | nifty100 | nifty200 | nifty500")
+    min_swing_pct: float = Field(default=5.0, ge=3.0, le=30.0)
+    min_chart_score: float = Field(default=55.0, ge=0.0, le=95.0)
+    min_fundamental_score: float = Field(default=55.0, ge=0.0, le=95.0)
+    force_refresh_fundamentals: bool = Field(default=False)
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"status": "ok", "service": "nifty-swing-radar"}
+
+
+@app.get("/api/universes")
+def universes() -> dict:
+    return {"universes": list_universes()}
+
+
+@app.get("/api/market-pulse")
+def market_pulse(refresh: bool = Query(default=False)) -> dict:
+    return get_market_pulse(force_refresh=refresh)
+
+
+@app.post("/api/scan")
+def start_scan(req: ScanRequest) -> dict:
+    return scan_manager.start_scan(
+        universe=req.universe,
+        min_swing_pct=req.min_swing_pct,
+        min_chart_score=req.min_chart_score,
+        min_fundamental_score=req.min_fundamental_score,
+        force_refresh_fundamentals=req.force_refresh_fundamentals,
+    )
+
+
+@app.get("/api/scan/latest")
+def latest_scan(universe: Optional[str] = Query(default=None)) -> dict:
+    data = get_latest_scan(universe=universe)
+    if not data:
+        return {"has_data": False, "scan": None}
+    return {"has_data": True, "scan": data}
+
+
+@app.get("/api/scan/{job_id}")
+def scan_status(job_id: str) -> dict:
+    job = scan_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Scan job not found")
+    return job
+
+
+@app.get("/api/stock/{symbol}")
+def stock_detail(symbol: str, min_swing_pct: float = Query(default=5.0, ge=3.0, le=30.0)) -> dict:
+    detail = get_stock_deep_dive(symbol, min_swing_pct=min_swing_pct)
+    if not detail:
+        raise HTTPException(status_code=404, detail=f"Could not fetch market data for {symbol}")
+    return detail
+
+
+class PortfolioAnalyzeRequest(BaseModel):
+    min_swing_pct: float = Field(default=5.0, ge=3.0, le=30.0)
+    force_refresh_fundamentals: bool = Field(default=False)
+
+
+class PortfolioImportRequest(BaseModel):
+    raw_text: str = Field(..., min_length=10)
+
+
+@app.get("/api/portfolio")
+def get_portfolio() -> dict:
+    return get_portfolio_snapshot()
+
+
+@app.post("/api/portfolio/analyze")
+def analyze_portfolio(req: PortfolioAnalyzeRequest) -> dict:
+    return portfolio_manager.start_analysis(
+        min_swing_pct=req.min_swing_pct,
+        force_refresh_fundamentals=req.force_refresh_fundamentals,
+    )
+
+
+@app.get("/api/portfolio/analyze/{job_id}")
+def portfolio_job_status(job_id: str) -> dict:
+    job = portfolio_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Portfolio analysis job not found")
+    return job
+
+
+@app.post("/api/portfolio/import")
+def import_portfolio(req: PortfolioImportRequest) -> dict:
+    try:
+        return import_portfolio_text(req.raw_text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+class PredictTrainRequest(BaseModel):
+    universe: str = Field(default="nifty100", description="nifty100 | nifty200 | sector_leaders")
+    target_pct: float = Field(default=5.0, ge=3.0, le=15.0)
+    stop_pct: float = Field(default=4.0, ge=2.0, le=10.0)
+    horizon_days: int = Field(default=20, ge=10, le=45)
+
+
+@app.get("/api/sectors")
+def sector_rotation(refresh: bool = Query(default=False)) -> dict:
+    return get_sector_rotation(force_refresh=refresh)
+
+
+@app.get("/api/master-rank")
+def master_rank() -> dict:
+    return compute_master_leaderboard()
+
+
+class XTokenRequest(BaseModel):
+    token: str = Field(default="")
+
+
+@app.get("/api/sentiment")
+def market_sentiment(refresh: bool = Query(default=False)) -> dict:
+    data = get_market_buzz(force_refresh=refresh)
+    # Strip internal full by_symbol map from large payload (keep clean arrays)
+    return {k: v for k, v in data.items() if k != "by_symbol"}
+
+
+@app.post("/api/sentiment/x-token")
+def configure_x_token(req: XTokenRequest) -> dict:
+    return save_x_bearer_token(req.token)
+
+
+@app.get("/api/portfolio/audit")
+def portfolio_audit() -> dict:
+    return get_portfolio_audit()
+
+
+@app.get("/api/portfolio/sell-plan")
+def portfolio_sell_plan(refresh: bool = Query(default=False)) -> dict:
+    return compute_portfolio_sell_plan(force_refresh=refresh)
+
+
+@app.get("/api/portfolio/cfa-risk")
+def portfolio_cfa_risk(refresh: bool = Query(default=False)) -> dict:
+    try:
+        return compute_portfolio_cfa_risk(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+class WatchlistCreateRequest(BaseModel):
+    symbol: str = Field(..., min_length=1)
+    entry_price: float = Field(..., gt=0)
+    target_price: float = Field(..., gt=0)
+    stop_loss: float = Field(..., gt=0)
+    qty: int = Field(default=10, ge=1)
+    status: str = Field(default="watching")
+    setup_type: str = Field(default="")
+    notes: str = Field(default="")
+
+
+class WatchlistUpdateRequest(BaseModel):
+    status: Optional[str] = None
+    entry_price: Optional[float] = None
+    target_price: Optional[float] = None
+    stop_loss: Optional[float] = None
+    qty: Optional[int] = None
+    exit_price: Optional[float] = None
+    notes: Optional[str] = None
+
+
+@app.get("/api/watchlist")
+def get_watchlist() -> dict:
+    return list_watchlist_live()
+
+
+@app.post("/api/watchlist")
+def create_watchlist(req: WatchlistCreateRequest) -> dict:
+    return add_watchlist_item(
+        symbol=req.symbol,
+        entry_price=req.entry_price,
+        target_price=req.target_price,
+        stop_loss=req.stop_loss,
+        qty=req.qty,
+        status=req.status,
+        setup_type=req.setup_type,
+        notes=req.notes,
+    )
+
+
+@app.patch("/api/watchlist/{item_id}")
+def patch_watchlist(item_id: str, req: WatchlistUpdateRequest) -> dict:
+    updated = update_watchlist_item(
+        item_id=item_id,
+        status=req.status,
+        entry_price=req.entry_price,
+        target_price=req.target_price,
+        stop_loss=req.stop_loss,
+        qty=req.qty,
+        exit_price=req.exit_price,
+        notes=req.notes,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Watchlist item not found")
+    return updated
+
+
+@app.delete("/api/watchlist/{item_id}")
+def remove_watchlist(item_id: str) -> dict:
+    ok = delete_watchlist_item(item_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Watchlist item not found")
+    return {"deleted": True}
+
+
+@app.get("/api/predict/latest")
+def latest_prediction() -> dict:
+    data = get_latest_ml_prediction()
+    if not data:
+        return {"has_data": False, "prediction": None}
+    return {"has_data": True, "prediction": data}
+
+
+@app.post("/api/predict/train")
+def train_predictor(req: PredictTrainRequest) -> dict:
+    return predictor_manager.start_training(
+        universe=req.universe,
+        target_pct=req.target_pct,
+        stop_pct=req.stop_pct,
+        horizon_days=req.horizon_days,
+    )
+
+
+@app.get("/api/predict/{job_id}")
+def prediction_job_status(job_id: str) -> dict:
+    job = predictor_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="ML predictor job not found")
+    return job
+
+
+@app.get("/api/smart-money/latest")
+def latest_smart_money() -> dict:
+    data = smart_money_manager.get_latest()
+    if not data:
+        return {"has_data": False, "data": None}
+    return {"has_data": True, "data": data}
+
+
+@app.post("/api/smart-money/run")
+def run_smart_money(force_refresh: bool = Query(default=False)) -> dict:
+    return smart_money_manager.start_job(force_refresh=force_refresh)
+
+
+@app.get("/api/smart-money/jobs/{job_id}")
+def smart_money_job_status(job_id: str) -> dict:
+    job = smart_money_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Smart Money & Venn ML job not found")
+    return job
+
+
+@app.get("/api/dark-horses/latest")
+def latest_dark_horses() -> dict:
+    data = dark_horses_manager.get_latest()
+    if not data:
+        return {"has_data": False, "data": None}
+    return {"has_data": True, "data": data}
+
+
+@app.post("/api/dark-horses/run")
+def run_dark_horses() -> dict:
+    return dark_horses_manager.start_scan()
+
+
+@app.get("/api/dark-horses/jobs/{job_id}")
+def dark_horses_job_status(job_id: str) -> dict:
+    job = dark_horses_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Dark Horses scan job not found")
+    return job
+
+
+@app.get("/api/quant/portfolio")
+def quant_portfolio_lab(refresh: bool = Query(default=False)) -> dict:
+    try:
+        return compute_portfolio_quant_lab(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Quant Math Lab error: {exc}")
+
+
+@app.get("/api/quant/option-pricer")
+def quant_option_pricer(
+    strike_offset_pct: float = Query(default=-4.0, ge=-15.0, le=5.0),
+    days_to_expiry: int = Query(default=30, ge=1, le=180),
+    vix_pct: Optional[float] = Query(default=None, ge=5.0, le=60.0),
+    hedge_coverage_pct: float = Query(default=100.0, ge=10.0, le=100.0),
+) -> dict:
+    lab = compute_portfolio_quant_lab(force_refresh=False)
+    mi = lab.get("market_inputs", {})
+    return price_option_hedge(
+        spot=float(mi.get("nifty_spot", 24500.0)),
+        vix_pct=float(vix_pct if vix_pct is not None else mi.get("india_vix", 14.5)),
+        strike_offset_pct=strike_offset_pct,
+        days_to_expiry=days_to_expiry,
+        portfolio_equity_value=float(mi.get("equity_portfolio_value_rs", 15_000_000.0)),
+        portfolio_beta=float(mi.get("portfolio_beta", 0.95)),
+        hedge_coverage_pct=hedge_coverage_pct,
+        rf_pct=float(mi.get("risk_free_pct", 7.0)),
+    )

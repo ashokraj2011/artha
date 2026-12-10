@@ -1,0 +1,1380 @@
+export type UniverseId = 'nifty50' | 'nifty100' | 'nifty200' | 'nifty500'
+
+export interface MarketPulse {
+  nifty_price: number | null
+  nifty_change_pct: number
+  nifty_1m_pct: number
+  nifty_3m_pct: number
+  nifty_rsi: number
+  nifty_above_50ema: boolean
+  nifty_above_200ema: boolean
+  india_vix: number | null
+  regime: 'Bullish' | 'Cautious' | 'Risk-Off' | 'Neutral'
+  regime_note: string
+  updated_at: string
+}
+
+export interface ScanResultItem {
+  rank: number
+  symbol: string
+  company_name: string
+  sector: string
+  industry: string
+  index_tier: string
+  cap_category: string
+  reputation_tier: string
+  market_cap_cr: number | null
+  price: number
+  change_1d_pct: number
+  ret_1w_pct: number
+  ret_1m_pct: number
+  rs_1m_pct: number
+  setup_type: string
+  setup_notes: string
+  entry_low: number
+  entry_high: number
+  stop_loss: number
+  stop_loss_pct: number
+  target_1: number
+  expected_swing_pct: number
+  target_2: number
+  target_2_pct: number
+  risk_reward: number
+  meets_min_swing: boolean
+  weekly_trend?: string
+  weekly_aligned?: boolean
+  rsi14: number
+  ema20: number
+  ema50: number
+  ema200: number
+  vol_ratio: number
+  up_down_vol_ratio: number
+  avg_turnover_cr: number
+  revenue_growth_pct: number | null
+  earnings_growth_pct: number | null
+  profit_margin_pct: number | null
+  roe_pct: number | null
+  debt_to_equity: number | null
+  trailing_pe: number | null
+  analyst_consensus: string
+  analyst_count: number
+  chart_score: number
+  fundamental_score: number
+  composite_score: number
+  verdict: 'Buy Next' | 'Watchlist' | 'Monitor'
+  verdict_rank: number
+  why_buy: string[]
+}
+
+export interface ScanSummary {
+  universe: UniverseId
+  universe_name: string
+  total_scanned: number
+  charts_analyzed: number
+  deep_evaluated: number
+  buy_next_count: number
+  watchlist_count: number
+  swing_qualified_count: number
+  min_swing_pct: number
+  sectors: string[]
+  elapsed_seconds: number
+}
+
+export interface ScanJob {
+  job_id: string
+  status: 'running' | 'completed' | 'failed'
+  universe: UniverseId
+  universe_name: string
+  stage: string
+  message: string
+  percent: number
+  completed: number
+  total: number
+  started_at: string
+  finished_at: string | null
+  error: string | null
+  params: {
+    universe: UniverseId
+    min_swing_pct: number
+    min_chart_score: number
+    min_fundamental_score: number
+  }
+  market_pulse: MarketPulse | null
+  summary: ScanSummary | null
+  results: ScanResultItem[]
+}
+
+export interface ChecklistItem {
+  label: string
+  status: 'pass' | 'warn' | 'fail'
+  detail: string
+}
+
+export interface CandlePoint {
+  time: string
+  open: number
+  high: number
+  low: number
+  close: number
+  volume: number
+  ema20: number | null
+  ema50: number | null
+  ema200: number | null
+  rsi14: number | null
+}
+
+export interface QuarterlyResult {
+  period: string
+  revenue_cr: number | null
+  net_profit_cr: number | null
+  net_margin_pct: number | null
+}
+
+export interface PortfolioHoldingItem {
+  instrument: string
+  symbol: string
+  yf_symbol: string | null
+  asset_type: 'Equity' | 'ETF' | 'Mutual Fund'
+  qty: number
+  avg_cost: number
+  ltp: number
+  invested: number
+  cur_val: number
+  pnl: number
+  net_chg_pct: number
+  day_chg_pct: number
+  weight_pct: number
+  company_name: string
+  sector: string
+  index_tier: string
+  reputation_tier: string
+  market_cap_cr: number | null
+  live_price: number
+  setup_type: string
+  setup_notes: string
+  rsi14: number | null
+  rs_1m_pct: number | null
+  entry_low: number | null
+  entry_high: number | null
+  stop_loss: number | null
+  stop_loss_pct: number | null
+  target_1: number | null
+  expected_swing_pct: number | null
+  target_2: number | null
+  risk_reward: number | null
+  roe_pct: number | null
+  earnings_growth_pct: number | null
+  revenue_growth_pct: number | null
+  profit_margin_pct: number | null
+  trailing_pe: number | null
+  analyst_consensus: string
+  chart_score: number | null
+  fundamental_score: number | null
+  composite_score: number | null
+  action: string
+  action_rank: number
+  has_chart: boolean
+}
+
+export interface PortfolioSummary {
+  total_holdings: number
+  equity_count: number
+  etf_count: number
+  mf_count: number
+  total_invested: number
+  total_cur_val: number
+  total_pnl: number
+  total_pnl_pct: number
+  day_pnl: number
+  day_pnl_pct: number
+  equity_val: number
+  etf_val: number
+  mf_val: number
+  winners: number
+  losers: number
+  actions: {
+    add_buy_more: number
+    hold_strong: number
+    trail_sl: number
+    hold_watch: number
+    review_weak: number
+  }
+  sectors: string[]
+  elapsed_seconds: number
+}
+
+export interface PortfolioJob {
+  job_id: string
+  status: 'running' | 'completed' | 'failed'
+  stage: string
+  message: string
+  percent: number
+  completed: number
+  total: number
+  started_at: string
+  finished_at: string | null
+  error: string | null
+  min_swing_pct: number
+  summary: PortfolioSummary | null
+  items: PortfolioHoldingItem[]
+}
+
+export interface BasicHoldingInfo {
+  instrument: string
+  symbol: string
+  asset_type: string
+  qty: number
+  avg_cost: number
+  ltp: number
+  invested: number
+  cur_val: number
+  pnl: number
+  net_chg_pct: number
+  day_chg_pct: number
+}
+
+export interface ScreenerQuarterlyRow {
+  period: string
+  sales_cr: number | null
+  op_profit_cr: number | null
+  opm_pct: number | null
+  interest_cr: number | null
+  tax_cr: number | null
+  net_profit_cr: number | null
+  net_margin_pct: number | null
+  eps: number | null
+  sales_yoy_pct: number | null
+  profit_yoy_pct: number | null
+}
+
+export interface ScreenerAnnualRow {
+  fy: string
+  period: string
+  sales_cr: number | null
+  op_profit_cr: number | null
+  ebit_cr: number | null
+  opm_pct: number | null
+  interest_cr: number | null
+  net_profit_cr: number | null
+  net_margin_pct: number | null
+  eps: number | null
+}
+
+export interface ScreenerBalanceRow {
+  period: string
+  equity_cr: number | null
+  borrowings_cr: number | null
+  total_assets_cr: number | null
+  cash_cr: number | null
+}
+
+export interface ScreenerCashFlowRow {
+  period: string
+  cfo_cr: number | null
+  cfi_cr: number | null
+  cff_cr: number | null
+  fcf_cr: number | null
+}
+
+export interface ScreenerCatalysts {
+  next_earnings_date: string | null
+  days_to_earnings: number | null
+  earnings_warning: string | null
+  ex_dividend_date: string | null
+  news: {
+    title: string
+    publisher: string
+    published_at: string
+    url: string
+  }[]
+}
+
+export interface ScreenerProfile {
+  ratios: {
+    market_cap_cr: number | null
+    stock_pe: number | null
+    forward_pe: number | null
+    peg_ratio: number | null
+    book_value: number | null
+    price_to_book: number | null
+    dividend_yield_pct: number | null
+    roce_pct: number | null
+    roe_pct: number | null
+    eps_ttm: number | null
+    forward_eps: number | null
+    debt_to_equity: number | null
+    total_debt_cr: number | null
+    total_cash_cr: number | null
+    current_ratio: number | null
+    ebitda_margin_pct: number | null
+    cfo_to_pat_pct: number | null
+  }
+  growth: {
+    sales_cagr_pct: number | null
+    profit_cagr_pct: number | null
+    avg_opm_pct: number | null
+    years: number | null
+  }
+  shareholding: {
+    promoter_pct: number | null
+    institutional_pct: number | null
+    public_pct: number | null
+  }
+  quarterly: ScreenerQuarterlyRow[]
+  annual_pl: ScreenerAnnualRow[]
+  balance_sheet: ScreenerBalanceRow[]
+  cashflow: ScreenerCashFlowRow[]
+  catalysts?: ScreenerCatalysts | null
+  pros: string[]
+  cons: string[]
+  screener_url: string
+  nse_url: string
+}
+
+export interface CfaStockAnalysis {
+  cfa_grade: string
+  cfa_score: number
+  bucket_role: string
+  is_financial: boolean
+  cost_of_capital: {
+    beta: number
+    risk_free_pct: number
+    cost_of_equity_pct: number
+    wacc_pct: number
+  }
+  valuation: {
+    method: string
+    intrinsic_value: number | null
+    margin_of_safety_pct: number | null
+    intrinsic_upside_pct: number | null
+    assumed_growth_pct: number | null
+    verdict: string
+    roic_pct: number | null
+    roic_wacc_spread_pct: number | null
+    value_creation: string
+    ev_ebitda: number | null
+    fcf_yield_pct: number | null
+  }
+  piotroski: {
+    score: number
+    raw_passed: number
+    available: number
+    label: string
+    checks: { name: string; status: 'pass' | 'fail' | 'na'; detail: string }[]
+  }
+  dupont: {
+    net_margin_pct: number | null
+    asset_turnover: number | null
+    equity_multiplier: number | null
+    computed_roe_pct: number | null
+    driver: string
+  }
+  forensics: {
+    sloan_accrual_pct: number | null
+    accrual_status: string
+    interest_coverage: number | null
+  }
+}
+
+export interface CfaPortfolioRiskData {
+  updated_at: string
+  stocks_modeled: number
+  equity_coverage_pct: number
+  total_equity_val: number
+  metrics: {
+    beta: number
+    ann_return_pct: number
+    nifty_ann_return_pct: number
+    jensens_alpha_pct: number
+    ann_vol_pct: number
+    nifty_vol_pct: number
+    sharpe_ratio: number
+    sortino_ratio: number
+    max_drawdown_1y_pct: number
+    var_95_monthly_pct: number
+    var_95_monthly_rupees: number
+    cvar_95_monthly_pct: number
+    cvar_95_monthly_rupees: number
+    stress_nifty_10pct_drop_pct: number
+    stress_nifty_10pct_drop_rupees: number
+    diversification_ratio: number
+    effective_n_weight: number
+    avg_pairwise_corr: number
+  }
+  risk_contributors: {
+    symbol: string
+    weight_pct: number
+    risk_share_pct: number
+    ann_vol_pct: number
+  }[]
+  correlated_pairs: {
+    pair: string
+    sym_a: string
+    sym_b: string
+    correlation: number
+    combined_weight_pct: number
+  }[]
+  ips_checks: {
+    rule: string
+    status: 'pass' | 'warn' | 'fail'
+    actual: string
+    note: string
+  }[]
+}
+
+export interface StockDetail {
+  symbol: string
+  verdict: 'Buy Next' | 'Watchlist' | 'Monitor'
+  composite_score: number
+  why_buy: string[]
+  holding?: BasicHoldingInfo | null
+  screener?: ScreenerProfile | null
+  cfa?: CfaStockAnalysis | null
+  quant?: StockQuantMath | null
+  smart_money?: StockSmartMoneyDetail | null
+  sentiment?: {
+    sentiment_score: number
+    sentiment_label: string
+    mention_count: number
+    catalysts: string[]
+    headlines: {
+      title: string
+      source: string
+      url: string
+      published_at: string
+      sentiment: string
+    }[]
+  } | null
+  technical: {
+    price: number
+    change_1d_pct: number
+    ret_1w_pct: number
+    ret_1m_pct: number
+    ret_3m_pct: number
+    rs_1m_pct: number
+    rs_3m_pct: number
+    ema20: number
+    ema50: number
+    ema200: number
+    rsi14: number
+    macd: number
+    macd_signal: number
+    macd_hist: number
+    atr14: number
+    atr_pct: number
+    high_20d: number
+    low_20d: number
+    high_52w: number
+    low_52w: number
+    dist_ema20_pct: number
+    dist_52w_high_pct: number
+    vol_ratio: number
+    up_down_vol_ratio: number
+    avg_turnover_cr: number
+    setup_type: string
+    setup_notes: string
+    entry_low: number
+    entry_high: number
+    stop_loss: number
+    stop_loss_pct: number
+    target_1: number
+    expected_swing_pct: number
+    target_2: number
+    target_2_pct: number
+    risk_reward: number
+    meets_min_swing: boolean
+    weekly_trend?: string
+    weekly_aligned?: boolean
+    weekly_rsi14?: number
+    weekly_ema20?: number
+    chart_score: number
+    sub_scores: {
+      trend: number
+      pattern: number
+      momentum: number
+      volume: number
+      risk_reward: number
+    }
+    checklist: ChecklistItem[]
+  }
+  fundamental: {
+    symbol: string
+    company_name: string
+    sector: string
+    industry: string
+    index_tier: string
+    cap_category: string
+    reputation_tier: string
+    market_cap_cr: number | null
+    revenue_growth_pct: number | null
+    earnings_growth_pct: number | null
+    profit_margin_pct: number | null
+    operating_margin_pct: number | null
+    roe_pct: number | null
+    debt_to_equity: number | null
+    trailing_pe: number | null
+    forward_pe: number | null
+    price_to_book: number | null
+    dividend_yield_pct: number | null
+    inst_held_pct: number | null
+    promoter_held_pct: number | null
+    analyst_consensus: string
+    analyst_count: number
+    analyst_target_price: number | null
+    fundamental_score: number
+    sub_scores: {
+      results: number
+      strength: number
+      reputation: number
+      valuation: number
+    }
+    quarterly_results: QuarterlyResult[]
+    checklist: ChecklistItem[]
+    summary: string
+  }
+  candles: CandlePoint[]
+}
+
+export interface MlCalibrationBucket {
+  bucket: string
+  count: number
+  actual_win_rate_pct: number | null
+  avg_net_ret_pct: number | null
+}
+
+export interface MlEquityPoint {
+  time: string
+  strategy: number
+  nifty: number
+}
+
+export interface MlBacktestReport {
+  samples_trained: number
+  oos_samples: number
+  stocks_modeled: number
+  oos_period: string
+  base_rate_pct: number
+  roc_auc: number
+  brier_score: number
+  high_conviction_count: number
+  positive_edge_count: number
+  calibration_buckets: MlCalibrationBucket[]
+  simulation: {
+    trades: number
+    win_rate_pct: number
+    avg_net_ret_pct: number
+    profit_factor: number
+    total_return_pct: number
+    nifty_return_pct: number
+    max_drawdown_pct: number
+    prob_threshold_pct: number
+    equity_curve: MlEquityPoint[]
+  }
+  elapsed_seconds: number
+}
+
+export interface MlPredictionItem {
+  symbol: string
+  company_name: string
+  sector: string
+  index_tier: string
+  reputation_tier: string
+  price: number
+  change_1d_pct: number
+  setup_type: string
+  rsi14: number
+  rs_1m_pct: number
+  ml_win_prob_pct: number
+  ml_edge_pct: number
+  expected_value_pct: number
+  ai_conviction: 'High Conviction' | 'Positive Edge' | 'Neutral / Skip'
+  conviction_rank: number
+  target_price: number
+  stop_price: number
+  chart_target_1: number
+  expected_swing_pct: number
+  stop_loss_pct: number
+  risk_reward: number
+  chart_score: number
+  fundamental_score: number
+  trailing_pe: number | null
+  roe_pct: number | null
+  earnings_growth_pct: number | null
+  drivers: string[]
+}
+
+export interface MlPredictionJob {
+  job_id: string
+  status: 'running' | 'completed' | 'failed'
+  stage: string
+  message: string
+  percent: number
+  started_at: string
+  finished_at: string | null
+  error: string | null
+  config: {
+    universe: string
+    universe_id?: 'nifty100' | 'nifty200' | 'sector_leaders'
+    target_pct: number
+    stop_pct: number
+    horizon_days: number
+    slippage_pct: number
+  }
+  backtest: MlBacktestReport | null
+  feature_importance: { feature: string; label: string; importance: number }[]
+  predictions: MlPredictionItem[]
+}
+
+export interface SectorRotationItem {
+  symbol: string
+  name: string
+  sector_match: string
+  price: number
+  change_1d_pct: number
+  ret_1w_pct: number
+  ret_1m_pct: number
+  ret_3m_pct: number
+  rs_1w_pct: number
+  rs_1m_pct: number
+  rs_3m_pct: number
+  rsi14: number
+  above_20ema: boolean
+  above_50ema: boolean
+  above_200ema: boolean
+  quadrant: 'Leading' | 'Improving' | 'Weakening' | 'Lagging'
+  q_rank: number
+  rotation_score: number
+}
+
+export interface SectorLeaderStock {
+  symbol: string
+  company_name: string
+  sector: string
+  price: number
+  change_1d_pct: number
+  ret_1m_pct: number
+  ret_3m_pct: number
+  rs_1m_pct: number
+  rs_3m_pct: number
+  rsi14: number
+  above_50ema: boolean
+  setup_type: string
+  fundamental_score: number
+  ml_win_prob_pct: number | null
+  ml_edge_pct: number | null
+  is_owned: boolean
+  leader_score: number
+}
+
+export interface SectorLeaderGroup {
+  sector: string
+  index_name: string
+  quadrant: 'Leading' | 'Improving' | 'Weakening' | 'Lagging' | 'Neutral'
+  q_rank: number
+  sector_rs_1m_pct: number
+  sector_ret_1m_pct: number
+  leaders: SectorLeaderStock[]
+  total_tracked: number
+}
+
+export interface SectorRotationData {
+  nifty_1w_pct: number
+  nifty_1m_pct: number
+  nifty_3m_pct: number
+  sectors: SectorRotationItem[]
+  sector_leaders?: SectorLeaderGroup[]
+  leading_count: number
+  improving_count: number
+  weakening_count: number
+  lagging_count: number
+  breadth_above_50ema_pct: number
+  updated_at: string
+}
+
+export interface PortfolioAuditData {
+  analyzed: boolean
+  total_equity_count: number
+  total_equity_val: number
+  sector_exposure: {
+    sector: string
+    cur_val: number
+    weight_pct: number
+    pnl: number
+    pnl_pct: number
+    count: number
+    overweight: boolean
+  }[]
+  big_winners: {
+    symbol: string
+    instrument: string
+    cur_val: number
+    pnl: number
+    net_chg_pct: number
+    live_price: number
+    suggested_trail_sl: number
+    trail_sl_dist_pct: number
+    protected_profit: number
+    chart_score: number | null
+    setup_type: string
+  }[]
+  big_winners_total_profit: number
+  dust_positions: {
+    symbol: string
+    instrument: string
+    qty: number
+    cur_val: number
+    pnl: number
+    net_chg_pct: number
+    weight_pct: number
+  }[]
+  dust_total_val: number
+  weak_laggards: {
+    symbol: string
+    instrument: string
+    sector: string
+    cur_val: number
+    pnl: number
+    net_chg_pct: number
+    chart_score: number | null
+    fundamental_score: number | null
+    setup_type: string
+  }[]
+  weak_laggards_capital: number
+  weak_laggards_loss: number
+}
+
+export interface WatchlistItem {
+  id: string
+  symbol: string
+  entry_price: number
+  target_price: number
+  stop_loss: number
+  qty: number
+  status: 'watching' | 'active' | 'closed'
+  setup_type: string
+  notes: string
+  exit_price: number | null
+  live_price: number
+  change_1d_pct: number
+  pnl: number
+  pnl_pct: number
+  progress_pct: number
+  alert: string | null
+  target_pct: number
+  stop_pct: number
+  created_at: string
+}
+
+export interface WatchlistData {
+  items: WatchlistItem[]
+  stats: {
+    watching: number
+    active: number
+    closed: number
+    active_invested: number
+    active_pnl: number
+    closed_win_rate_pct: number | null
+    closed_pnl: number
+    alerts_count: number
+  }
+}
+
+export interface MasterRankItem {
+  symbol: string
+  company_name: string
+  sector: string
+  sector_quadrant: string
+  portfolio_sector_wt_pct: number
+  is_overweight_sector: boolean
+  is_owned: boolean
+  index_tier: string
+  reputation_tier: string
+  price: number
+  change_1d_pct: number
+  setup_type: string
+  weekly_trend: string
+  weekly_aligned: boolean
+  target_1: number
+  expected_swing_pct: number
+  stop_loss: number
+  stop_loss_pct: number
+  risk_reward: number
+  rsi14: number
+  trailing_pe: number | null
+  roe_pct: number | null
+  earnings_growth_pct: number | null
+  ml_win_prob_pct: number | null
+  ml_edge_pct: number | null
+  ml_ev_pct: number | null
+  has_ml: boolean
+  sentiment_label?: string
+  sentiment_mentions?: number
+  sentiment_catalysts?: string[]
+  hype_warning?: boolean
+  pillars: {
+    chart: number
+    rr: number
+    quality: number
+    ml: number
+    sector: number
+    fit: number
+    sentiment?: number
+  }
+  gates: {
+    swing_rr: boolean
+    chart_safe: boolean
+    quality: boolean
+    weekly_ok: boolean
+    passes_strict: boolean
+  }
+  master_score: number
+}
+
+export interface MasterRankData {
+  updated_at: string
+  sources: {
+    scanner_universe: string | null
+    ml_universe: string | null
+    ml_base_rate_pct: number | null
+    sectors_loaded: number
+    portfolio_holdings: number
+  }
+  total_candidates: number
+  strict_qualified_count: number
+  items: MasterRankItem[]
+}
+
+export interface SellPlanItem {
+  symbol: string
+  instrument: string
+  company_name: string
+  sector: string
+  is_overweight_sector: boolean
+  qty: number
+  avg_cost: number
+  live_price: number
+  cur_val: number
+  pnl: number
+  net_chg_pct: number
+  chart_score: number
+  fundamental_score: number
+  setup_type: string
+  rsi14: number
+  rsi5: number
+  dist_52w_low_pct: number | null
+  macd_turning_up: boolean
+  earnings_growth_pct: number | null
+  roe_pct: number | null
+  ai_rebound_prob_pct: number | null
+  ai_edge_pct: number | null
+  bottom_score: number
+  near_bottom: boolean
+  sell_action: 'EXIT / ROTATE' | 'BOOK PARTIAL' | 'HOLD FOR BOUNCE' | 'CLEAN DUST' | 'RIDE WINNER'
+  action_rank: number
+  sell_urgency: number
+  suggested_trim_pct: number
+  capital_freed: number
+  tax_loss_harvest: number
+  bounce_target: number
+  hard_floor: number
+  news_sentiment_score?: number | null
+  news_sentiment_label?: string | null
+  news_catalysts?: string[]
+  news_risk_flag?: boolean
+  top_headline?: string | null
+  reasons: string[]
+  plan_note: string
+}
+
+export interface BuzzStockItem {
+  symbol: string
+  is_owned: boolean
+  mention_count: number
+  sentiment_score: number
+  sentiment_label: string
+  has_risk_flag: boolean
+  catalysts: string[]
+  sources: string[]
+  headlines: {
+    title: string
+    source: string
+    url: string
+    published_at: string
+    sentiment: string
+  }[]
+}
+
+export interface MarketBuzzData {
+  updated_at: string
+  sources_active: string[]
+  x_api_configured: boolean
+  total_articles: number
+  stocks_mentioned: number
+  market_mood_score: number
+  market_mood: 'Bullish' | 'Balanced' | 'Bearish'
+  bullish_articles: number
+  bearish_articles: number
+  portfolio_buzz: BuzzStockItem[]
+  bullish_catalysts: BuzzStockItem[]
+  bearish_alerts: BuzzStockItem[]
+  top_headlines: {
+    title: string
+    summary: string
+    url: string
+    published_at: string
+    source: string
+    category: string
+    sentiment_delta: number
+    sentiment_label: string
+    catalysts: string[]
+    symbols: string[]
+  }[]
+}
+
+export interface SellPlanData {
+  updated_at: string
+  ml_linked: boolean
+  ml_scored_count: number
+  summary: {
+    exit_now_count: number
+    exit_now_capital: number
+    exit_now_tax_loss: number
+    book_partial_count: number
+    book_partial_capital: number
+    hold_bounce_count: number
+    hold_bounce_capital: number
+    clean_dust_count: number
+    clean_dust_capital: number
+    ride_winner_count: number
+    total_freed_capital: number
+  }
+  items: SellPlanItem[]
+}
+
+export type VennRegionCode = 'ALL' | 'ABC' | 'AB' | 'AC' | 'BC' | 'A' | 'B' | 'C' | 'NONE'
+
+export interface OrderWinEvent {
+  symbol: string
+  title: string
+  source: string
+  date: string
+  url: string
+  value_cr: number | null
+  is_nse_filing: boolean
+}
+
+export interface MfHouseMove {
+  fund: string
+  prev_pct: number
+  curr_pct: number
+  chg: number
+  is_new?: boolean
+  is_exit?: boolean
+}
+
+export interface StockSmartMoneyDetail {
+  symbol: string
+  latest_quarter: string
+  promoter_pct: number
+  fii_pct: number
+  dii_pct: number
+  public_pct: number
+  promoter_qoq_chg: number
+  promoter_yoy_chg: number
+  fii_qoq_chg: number
+  fii_yoy_chg: number
+  dii_qoq_chg: number
+  dii_yoy_chg: number
+  inst_qoq_chg: number
+  public_qoq_chg: number
+  mf_pct: number
+  mf_qoq_chg: number
+  mf_yoy_chg: number
+  mf_buying_count: number
+  mf_selling_count: number
+  mf_houses_count: number
+  mf_signal: string
+  mf_increasing: MfHouseMove[]
+  mf_decreasing: MfHouseMove[]
+  smart_money_score: number
+  smart_money_signal: string
+}
+
+export interface SmartMoneyStockItem {
+  symbol: string
+  company_name: string
+  sector: string
+  sector_quadrant: string
+  is_owned: boolean
+  price: number
+  market_cap_cr: number | null
+  setup_type: string
+  weekly_trend: string
+  chart_score: number
+  fundamental_score: number
+  master_score: number
+  risk_reward: number
+  expected_swing_pct: number
+  rev_growth_pct: number | null
+  earnings_growth_pct: number | null
+  roe_pct: number | null
+  latest_quarter: string
+  promoter_pct: number
+  fii_pct: number
+  dii_pct: number
+  public_pct: number
+  promoter_qoq_chg: number
+  promoter_yoy_chg: number
+  fii_qoq_chg: number
+  fii_yoy_chg: number
+  dii_qoq_chg: number
+  dii_yoy_chg: number
+  inst_qoq_chg: number
+  public_qoq_chg: number
+  mf_pct: number
+  mf_qoq_chg: number
+  mf_yoy_chg: number
+  mf_buying_count: number
+  mf_selling_count: number
+  mf_houses_count: number
+  mf_signal: string
+  mf_increasing: MfHouseMove[]
+  mf_decreasing: MfHouseMove[]
+  smart_money_score: number
+  smart_money_signal: string
+  order_count: number
+  total_order_cr: number
+  order_to_mcap_pct: number | null
+  has_nse_filing: boolean
+  orders: OrderWinEvent[]
+  in_tech_ai: boolean
+  in_smart_money: boolean
+  has_confirmed_order: boolean
+  in_orders_growth: boolean
+  venn_strict: Exclude<VennRegionCode, 'ALL'>
+  venn_catalyst: Exclude<VennRegionCode, 'ALL'>
+  ml_alpha_prob_pct: number
+  ml_edge_pct: number
+  base_sm_ml_prob_pct: number
+  reasons: string[]
+}
+
+export interface SmartMoneyMlReport {
+  samples_trained: number
+  oos_samples: number
+  stocks_modeled: number
+  base_rate_pct: number
+  oos_roc_auc: number
+  top_quartile_hit_rate_pct: number
+  top_quartile_avg_30d_ret_pct: number
+  all_stocks_avg_30d_ret_pct: number
+  horizon_label: string
+  feature_importance: {
+    feature: string
+    label: string
+    importance_pct: number
+    direction: 'positive' | 'negative'
+  }[]
+}
+
+export interface SmartMoneyVennData {
+  updated_at: string
+  elapsed_seconds: number
+  total_analyzed: number
+  total_order_winners_found: number
+  venn_counts_catalyst: Record<Exclude<VennRegionCode, 'ALL'>, number>
+  venn_counts_strict: Record<Exclude<VennRegionCode, 'ALL'>, number>
+  ml_report: SmartMoneyMlReport
+  mf_top_increasing?: SmartMoneyStockItem[]
+  mf_top_decreasing?: SmartMoneyStockItem[]
+  recent_orders: OrderWinEvent[]
+  items: SmartMoneyStockItem[]
+}
+
+export interface SmartMoneyJob {
+  job_id: string
+  status: 'running' | 'completed' | 'failed'
+  stage: string
+  message: string
+  percent: number
+  started_at: string
+  finished_at: string | null
+  error: string | null
+  data: SmartMoneyVennData | null
+}
+
+export interface DarkHorseItem {
+  symbol: string
+  company_name: string
+  sector: string
+  industry: string
+  market_cap_cr: number | null
+  is_owned: boolean
+  fills_portfolio_gap: boolean
+  in_overweight_sector: boolean
+  archetype: string
+  dark_horse_score: number
+  badges: string[]
+  price: number
+  change_1d_pct: number
+  ret_1m_pct: number
+  rs_1m_pct: number
+  rsi14: number
+  atr_pct: number
+  setup_type: string
+  weekly_trend: string
+  chart_score: number
+  stop_loss: number
+  stop_loss_pct: number
+  target_1: number
+  expected_swing_pct: number
+  risk_reward: number
+  fundamental_score: number
+  trailing_pe: number | null
+  forward_pe: number | null
+  roe_pct: number | null
+  rev_growth_pct: number | null
+  earnings_growth_pct: number | null
+  analyst_count: number
+  analyst_target_price: number | null
+  cfa_grade: string
+  cfa_score: number
+  intrinsic_value: number | null
+  margin_of_safety_pct: number | null
+  valuation_verdict: string
+  roic_pct: number | null
+  roic_wacc_spread_pct: number | null
+  piotroski_score: number
+  sloan_accrual_pct: number | null
+  fii_qoq_chg: number
+  mf_qoq_chg: number
+  mf_buying_count: number
+  mf_selling_count: number
+  mf_increasing: MfHouseMove[]
+  promoter_qoq_chg: number
+  public_qoq_chg: number
+  smart_money_signal: string
+  ai_win_prob_pct: number | null
+  ai_edge_pct: number | null
+  has_order_win: boolean
+}
+
+export interface DarkHorsesData {
+  updated_at: string
+  elapsed_seconds: number
+  universe_scanned: number
+  inflection_passed: number
+  qualified_count: number
+  archetype_counts: Record<string, number>
+  items: DarkHorseItem[]
+}
+
+export interface DarkHorsesJob {
+  job_id: string
+  status: 'running' | 'completed' | 'failed'
+  stage: string
+  message: string
+  percent: number
+  started_at: string
+  finished_at: string | null
+  error: string | null
+  data: DarkHorsesData | null
+}
+
+export interface StockQuantMath {
+  symbol: string
+  bayes: {
+    prior_win_pct: number
+    posterior_win_pct: number
+    evidence: { signal: string; impact: string }[]
+  }
+  kelly: {
+    payoff_rr: number
+    full_kelly_pct: number
+    half_kelly_pct: number
+    quarter_kelly_pct: number
+    practical_alloc_pct: number
+    suggested_rs_per_1l: number
+    suggested_qty_per_1l: number
+    ruin_3r_prob_pct: number
+    verdict: string
+  }
+  time_series: {
+    autocorr_lag1: number
+    autocorr_lag5: number
+    regime: string
+    hint: string
+    adf_stat: number
+    adf_stationary: boolean
+    half_life_days: number | null
+  }
+  volatility: {
+    annual_vol_pct: number
+    realized_20d_vol_pct: number
+    garch_forecast_vol_pct: number
+    vol_regime: string
+    vol_drag_pct_yr: number
+    arithmetic_cagr_pct: number
+    geometric_cagr_pct: number
+  }
+  microstructure: {
+    avg_daily_turnover_cr: number
+    impact_1l_bps: number
+    impact_1l_rs: number
+    impact_5l_bps: number
+    impact_5l_rs: number
+    impact_25l_bps: number
+    impact_25l_rs: number
+    liquidity_verdict: string
+  }
+}
+
+export interface OptionHedgeQuote {
+  spot: number
+  strike: number
+  strike_offset_pct: number
+  days_to_expiry: number
+  vix_pct: number
+  rf_pct: number
+  lot_size: number
+  put_premium: number
+  call_premium: number
+  cost_per_lot_rs: number
+  lots_required: number
+  hedge_coverage_pct: number
+  total_hedge_cost_rs: number
+  cost_pct_of_equity: number
+  annualized_cost_pct: number
+  greeks: {
+    delta: number
+    gamma: number
+    vega_per_1pct_iv: number
+    theta_per_day_unit: number
+    theta_per_day_total_rs: number
+    daily_breakeven_pts: number
+    daily_breakeven_pct: number
+  }
+  crash_scenarios: {
+    nifty_drop_pct: number
+    nifty_level: number
+    unhedged_loss_rs: number
+    put_payoff_net_rs: number
+    hedged_net_rs: number
+    loss_saved_rs: number
+  }[]
+}
+
+export interface QuantAuditSeries {
+  label: string
+  n_obs_days: number
+  ann_return_pct: number
+  ann_vol_pct: number
+  vol_drag_pct: number
+  sharpe_ann: number
+  t_stat: number
+  p_value: number
+  skew: number
+  kurtosis: number
+  psr_pct: number
+  n_trials_tested: number
+  expected_luck_sharpe: number
+  dsr_pct: number
+  false_discovery_risk_pct: number
+  verdict: string
+}
+
+export interface PortfolioQuantLabData {
+  computed_at: string
+  compute_sec: number
+  library: string
+  market_inputs: {
+    nifty_spot: number
+    india_vix: number
+    risk_free_pct: number
+    equity_portfolio_value_rs: number
+    portfolio_beta: number
+    top_stocks_analyzed: number
+    total_equity_stocks: number
+    nifty_lot_size: number
+  }
+  hmm_regime: {
+    current_regime: string
+    bull_prob_pct: number
+    stress_prob_pct: number
+    action_guidance: string
+    states: {
+      name: string
+      ann_return_pct: number
+      ann_vol_pct: number
+      persistence_pct: number
+      avg_duration_days: number
+      stationary_pct: number
+      current_prob_pct: number
+    }[]
+    timeline: {
+      date: string
+      nifty: number
+      bull_prob_pct: number
+      stress_prob_pct: number
+    }[]
+    train_days: number
+    total_days: number
+  }
+  statistical_audit: {
+    portfolio: QuantAuditSeries
+    nifty: QuantAuditSeries
+    ml_multiple_testing: {
+      trials_assumed: number
+      false_win_prob_pct: number
+      luck_sharpe_hurdle: number
+      note: string
+    }
+  }
+  covariance_pca: {
+    n_assets: number
+    n_obs_days: number
+    shrinkage_intensity_pct: number
+    raw_condition_number: number
+    shrunk_condition_number: number
+    effective_independent_bets: number
+    pc1_share_pct: number
+    top3_cumulative_pct: number
+    factors: {
+      component: string
+      label: string
+      variance_pct: number
+      cumulative_pct: number
+    }[]
+  }
+  min_variance: {
+    current_ann_vol_pct: number
+    min_var_ann_vol_pct: number
+    vol_reduction_pct: number
+    rebalance_table: {
+      symbol: string
+      current_value_rs: number
+      current_weight_pct: number
+      min_var_weight_pct: number
+      delta_pct: number
+      ann_vol_pct: number
+      action: string
+    }[]
+  }
+  cointegrated_pairs: {
+    stock_a: string
+    stock_b: string
+    sector: string
+    correlation: number
+    hedge_ratio: number
+    adf_stat: number
+    adf_crit_5pct: number
+    cointegrated: boolean
+    half_life_days: number | null
+    current_zscore: number
+    signal: string
+  }[]
+  hedging: {
+    default_quote: OptionHedgeQuote
+    matrix: OptionHedgeQuote[]
+  }
+}

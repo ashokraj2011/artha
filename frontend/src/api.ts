@@ -1,0 +1,286 @@
+import type {
+  CfaPortfolioRiskData,
+  DarkHorsesData,
+  DarkHorsesJob,
+  MarketBuzzData,
+  MarketPulse,
+  MasterRankData,
+  MlPredictionJob,
+  OptionHedgeQuote,
+  PortfolioAuditData,
+  PortfolioJob,
+  PortfolioQuantLabData,
+  ScanJob,
+  SectorRotationData,
+  SellPlanData,
+  SmartMoneyJob,
+  SmartMoneyVennData,
+  StockDetail,
+  UniverseId,
+  WatchlistData,
+} from './types'
+
+const API_BASE = '/api'
+
+export async function fetchMarketPulse(refresh = false): Promise<MarketPulse> {
+  const res = await fetch(`${API_BASE}/market-pulse${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to fetch market pulse')
+  return res.json()
+}
+
+export async function fetchLatestScan(universe?: UniverseId): Promise<{ has_data: boolean; scan: ScanJob | null }> {
+  const q = universe ? `?universe=${universe}` : ''
+  const res = await fetch(`${API_BASE}/scan/latest${q}`)
+  if (!res.ok) throw new Error('Failed to load latest scan')
+  return res.json()
+}
+
+export async function startScan(params: {
+  universe: UniverseId
+  min_swing_pct: number
+  min_chart_score: number
+  min_fundamental_score: number
+  force_refresh_fundamentals?: boolean
+}): Promise<{ job_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/scan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  })
+  if (!res.ok) throw new Error('Failed to start scan')
+  return res.json()
+}
+
+export async function fetchScanJob(jobId: string): Promise<ScanJob> {
+  const res = await fetch(`${API_BASE}/scan/${jobId}`)
+  if (!res.ok) throw new Error('Failed to check scan status')
+  return res.json()
+}
+
+export async function fetchStockDetail(symbol: string, minSwingPct = 5.0): Promise<StockDetail> {
+  const res = await fetch(`${API_BASE}/stock/${encodeURIComponent(symbol)}?min_swing_pct=${minSwingPct}`)
+  if (!res.ok) throw new Error(`Could not load chart & fundamentals for ${symbol}`)
+  return res.json()
+}
+
+export async function fetchPortfolioSnapshot(): Promise<{ analyzed: boolean; job: PortfolioJob }> {
+  const res = await fetch(`${API_BASE}/portfolio`)
+  if (!res.ok) throw new Error('Failed to load portfolio')
+  return res.json()
+}
+
+export async function startPortfolioAnalysis(params: {
+  min_swing_pct: number
+  force_refresh_fundamentals?: boolean
+}): Promise<{ job_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/portfolio/analyze`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  })
+  if (!res.ok) throw new Error('Failed to start portfolio analysis')
+  return res.json()
+}
+
+export async function fetchPortfolioJob(jobId: string): Promise<PortfolioJob> {
+  const res = await fetch(`${API_BASE}/portfolio/analyze/${jobId}`)
+  if (!res.ok) throw new Error('Failed to check portfolio analysis status')
+  return res.json()
+}
+
+export async function importPortfolioHoldings(rawText: string): Promise<{ imported_count: number }> {
+  const res = await fetch(`${API_BASE}/portfolio/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw_text: rawText }),
+  })
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}))
+    throw new Error(errData.detail || 'Failed to import portfolio')
+  }
+  return res.json()
+}
+
+export async function fetchLatestMlPrediction(): Promise<{ has_data: boolean; prediction: MlPredictionJob | null }> {
+  const res = await fetch(`${API_BASE}/predict/latest`)
+  if (!res.ok) throw new Error('Failed to load latest ML predictions')
+  return res.json()
+}
+
+export async function startMlTraining(params: {
+  universe: 'nifty100' | 'nifty200' | 'sector_leaders'
+  target_pct: number
+  stop_pct: number
+  horizon_days: number
+}): Promise<{ job_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/predict/train`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  })
+  if (!res.ok) throw new Error('Failed to start ML training')
+  return res.json()
+}
+
+export async function fetchMlJob(jobId: string): Promise<MlPredictionJob> {
+  const res = await fetch(`${API_BASE}/predict/${jobId}`)
+  if (!res.ok) throw new Error('Failed to check ML job status')
+  return res.json()
+}
+
+export async function fetchSectorRotation(refresh = false): Promise<SectorRotationData> {
+  const res = await fetch(`${API_BASE}/sectors${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to fetch sector rotation')
+  return res.json()
+}
+
+export async function fetchPortfolioAudit(): Promise<PortfolioAuditData> {
+  const res = await fetch(`${API_BASE}/portfolio/audit`)
+  if (!res.ok) throw new Error('Failed to fetch portfolio audit')
+  return res.json()
+}
+
+export async function fetchWatchlist(): Promise<WatchlistData> {
+  const res = await fetch(`${API_BASE}/watchlist`)
+  if (!res.ok) throw new Error('Failed to fetch watchlist')
+  return res.json()
+}
+
+export async function addWatchlistItem(payload: {
+  symbol: string
+  entry_price: number
+  target_price: number
+  stop_loss: number
+  qty?: number
+  status?: 'watching' | 'active'
+  setup_type?: string
+  notes?: string
+}): Promise<void> {
+  const res = await fetch(`${API_BASE}/watchlist`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) throw new Error('Failed to add to watchlist')
+}
+
+export async function updateWatchlistItem(
+  id: string,
+  payload: {
+    status?: 'watching' | 'active' | 'closed'
+    exit_price?: number
+    stop_loss?: number
+    target_price?: number
+    qty?: number
+    notes?: string
+  }
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/watchlist/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) throw new Error('Failed to update watchlist item')
+}
+
+export async function deleteWatchlistItem(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/watchlist/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  if (!res.ok) throw new Error('Failed to remove watchlist item')
+}
+
+export async function fetchMasterRank(): Promise<MasterRankData> {
+  const res = await fetch(`${API_BASE}/master-rank`)
+  if (!res.ok) throw new Error('Failed to fetch master ranked leaderboard')
+  return res.json()
+}
+
+export async function fetchSellPlan(refresh = false): Promise<SellPlanData> {
+  const res = await fetch(`${API_BASE}/portfolio/sell-plan${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to fetch AI sell plan')
+  return res.json()
+}
+
+export async function fetchMarketBuzz(refresh = false): Promise<MarketBuzzData> {
+  const res = await fetch(`${API_BASE}/sentiment${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to fetch market buzz & sentiment')
+  return res.json()
+}
+
+export async function saveXBearerToken(token: string): Promise<{ x_api_configured: boolean }> {
+  const res = await fetch(`${API_BASE}/sentiment/x-token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  })
+  if (!res.ok) throw new Error('Failed to save X API token')
+  return res.json()
+}
+
+export async function fetchCfaPortfolioRisk(refresh = false): Promise<CfaPortfolioRiskData> {
+  const res = await fetch(`${API_BASE}/portfolio/cfa-risk${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to compute CFA portfolio risk analytics')
+  return res.json()
+}
+
+export async function fetchLatestSmartMoney(): Promise<{ has_data: boolean; data: SmartMoneyVennData | null }> {
+  const res = await fetch(`${API_BASE}/smart-money/latest`)
+  if (!res.ok) throw new Error('Failed to fetch latest Smart Money Venn ML analysis')
+  return res.json()
+}
+
+export async function startSmartMoneyAnalysis(forceRefresh = false): Promise<{ job_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/smart-money/run${forceRefresh ? '?force_refresh=true' : ''}`, {
+    method: 'POST',
+  })
+  if (!res.ok) throw new Error('Failed to start Smart Money & Venn ML engine')
+  return res.json()
+}
+
+export async function fetchSmartMoneyJob(jobId: string): Promise<SmartMoneyJob> {
+  const res = await fetch(`${API_BASE}/smart-money/jobs/${encodeURIComponent(jobId)}`)
+  if (!res.ok) throw new Error('Failed to poll Smart Money job status')
+  return res.json()
+}
+
+export async function fetchLatestDarkHorses(): Promise<{ has_data: boolean; data: DarkHorsesData | null }> {
+  const res = await fetch(`${API_BASE}/dark-horses/latest`)
+  if (!res.ok) throw new Error('Failed to fetch latest Dark Horses report')
+  return res.json()
+}
+
+export async function startDarkHorsesScan(): Promise<{ job_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/dark-horses/run`, { method: 'POST' })
+  if (!res.ok) throw new Error('Failed to start Dark Horses scan')
+  return res.json()
+}
+
+export async function fetchDarkHorsesJob(jobId: string): Promise<DarkHorsesJob> {
+  const res = await fetch(`${API_BASE}/dark-horses/jobs/${encodeURIComponent(jobId)}`)
+  if (!res.ok) throw new Error('Failed to check Dark Horses scan status')
+  return res.json()
+}
+
+export async function fetchPortfolioQuantLab(refresh = false): Promise<PortfolioQuantLabData> {
+  const res = await fetch(`${API_BASE}/quant/portfolio${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to compute Quant Math Lab analytics')
+  return res.json()
+}
+
+export async function fetchOptionHedgeQuote(params: {
+  strike_offset_pct: number
+  days_to_expiry: number
+  vix_pct?: number
+  hedge_coverage_pct?: number
+}): Promise<OptionHedgeQuote> {
+  const qs = new URLSearchParams({
+    strike_offset_pct: String(params.strike_offset_pct),
+    days_to_expiry: String(params.days_to_expiry),
+    hedge_coverage_pct: String(params.hedge_coverage_pct ?? 100),
+  })
+  if (params.vix_pct !== undefined && !Number.isNaN(params.vix_pct)) {
+    qs.set('vix_pct', String(params.vix_pct))
+  }
+  const res = await fetch(`${API_BASE}/quant/option-pricer?${qs.toString()}`)
+  if (!res.ok) throw new Error('Failed to price Black-Scholes NIFTY protective put')
+  return res.json()
+}
