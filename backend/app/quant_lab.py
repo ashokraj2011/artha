@@ -27,14 +27,19 @@ import qtmath as qm
 import yfinance as yf
 from scipy import stats
 
-from .cache import get_portfolio_state, save_portfolio_state
+from .cache import get_cached_fundamental, get_portfolio_state, save_portfolio_state
 from .portfolio import get_portfolio_snapshot
+from .predictor import get_latest_ml_prediction
+from .scanner import _extract_symbol_df
+from .technical import analyze_technical
+from .universe import get_universe_stocks
 
 logger = logging.getLogger(__name__)
 
 INDIA_RF = 0.070  # 10Y India G-Sec / 91D T-Bill proxy (~7.0%)
 NIFTY_LOT_SIZE = 75  # Current NSE standard NIFTY 50 option contract lot size
 QUANT_CACHE_KEY = "portfolio_quant_lab_v1"
+NIFTY100_QUANT_CACHE_KEY = "nifty100_quant_lab_v1"
 QUANT_CACHE_TTL_SEC = 6 * 3600  # 6 hours
 
 # Natural sector / business pairs checked inside the user's live portfolio
@@ -851,4 +856,413 @@ def compute_portfolio_quant_lab(force_refresh: bool = False) -> dict[str, Any]:
     }
 
     save_portfolio_state(QUANT_CACHE_KEY, result)
+    return result
+
+
+# =============================================================================
+# 4. FULL NIFTY 100 MARKET-WIDE QUANT LAB (All 100 Stocks · Levels 1–10)
+# =============================================================================
+
+def compute_nifty100_quant_lab(force_refresh: bool = False) -> dict[str, Any]:
+    """Run all qtmath institutional quant engines across the entire NIFTY 100 universe."""
+    if not force_refresh:
+        cached = get_portfolio_state(NIFTY100_QUANT_CACHE_KEY)
+        if isinstance(cached, dict) and (time.time() - cached.get("_cached_ts", 0)) < QUANT_CACHE_TTL_SEC:
+            return cached
+
+    t0 = time.time()
+    universe = get_universe_stocks("nifty100")
+    if not universe:
+        raise RuntimeError("Could not load NIFTY 100 universe list.")
+
+    # Owned symbols for tagging
+    snap = get_portfolio_snapshot()
+    held_items = (snap.get("job") or {}).get("items", []) or snap.get("holdings", [])
+    owned_set = {str(h.get("symbol", "")).upper() for h in held_items if _safe_float(h.get("cur_val"), 0.0) > 0}
+
+    # Optional ML win probabilities from latest AI predictor run
+    ml_prob_map: dict[str, float] = {}
+    try:
+        latest_ml = get_latest_ml_prediction()
+        if latest_ml and latest_ml.get("predictions"):
+            for pred in latest_ml["predictions"]:
+                sym = pred.get("symbol")
+                wp = pred.get("win_probability")
+                if sym and wp is not None:
+                    ml_prob_map[str(sym).upper()] = float(wp) / 100.0
+    except Exception:
+        pass
+
+    # Download NIFTY 50 benchmark (1Y) for Relative Strength
+    nifty_df = yf.download("^NSEI", period="1y", auto_adjust=True, progress=False)
+    nifty_close = _extract_close_series(nifty_df, "^NSEI", single=True)
+    bench_returns = {"ret_1m": 0.0, "ret_3m": 0.0}
+    if nifty_close is not None and len(nifty_close) >= 65:
+        bench_returns["ret_1m"] = float((nifty_close.iloc[-1] / nifty_close.iloc[-22] - 1.0) * 100.0)
+        bench_returns["ret_3m"] = float((nifty_close.iloc[-1] / nifty_close.iloc[-64] - 1.0) * 100.0)
+
+    # Batch download 1Y OHLCV for all 100 NIFTY 100 stocks in 2 fast chunks of 50
+    df_map: dict[str, pd.DataFrame] = {}
+    close_map: dict[str, pd.Series] = {}
+    meta_map: dict[str, dict[str, str]] = {}
+
+    chunk_size = 50
+    for start in range(0, len(universe), chunk_size):
+        chunk = universe[start : start + chunk_size]
+        yf_syms = [s["yf_symbol"] for s in chunk]
+        try:
+            batch = yf.download(
+                tickers=yf_syms if len(yf_syms) > 1 else yf_syms[0],
+                period="1y",
+                group_by="ticker",
+                auto_adjust=True,
+                threads=True,
+                progress=False,
+            )
+        except Exception as exc:
+            logger.warning("NIFTY 100 quant download chunk error: %s", exc)
+            continue
+
+        for s in chunk:
+            sym = s["symbol"]
+            sub_df = _extract_symbol_df(batch, s["yf_symbol"], single_ticker=(len(yf_syms) == 1))
+            if sub_df is not None and len(sub_df) >= 120:
+                c = pd.to_numeric(sub_df["Close"], errors="coerce").dropna()
+                c = c[c > 0]
+                if len(c) >= 120:
+                    df_map[sym] = sub_df
+                    close_map[sym] = c
+                    meta_map[sym] = s
+
+    rf_daily = INDIA_RF / 252.0
+    stock_rows: list[dict[str, Any]] = []
+    sector_buckets: dict[str, list[str]] = {}
+
+    for sym, sub_df in df_map.items():
+        meta = meta_map[sym]
+        sector = meta.get("industry") or "Other"
+        sector_buckets.setdefault(sector, []).append(sym)
+
+        close = close_map[sym]
+        log_p = np.log(close.to_numpy(dtype=float))
+        log_ret = np.diff(log_p)
+        n_ret = len(log_ret)
+        if n_ret < 80:
+            continue
+
+        price = float(close.iloc[-1])
+        change_1d = float((close.iloc[-1] / close.iloc[-2] - 1.0) * 100.0) if len(close) >= 2 else 0.0
+
+        tech = analyze_technical(sub_df, benchmark_returns=bench_returns, min_swing_pct=5.0)
+        if not tech:
+            continue
+
+        # Cached fundamental score (zero extra network calls)
+        cached_fund = get_cached_fundamental(sym, ttl_seconds=86400 * 30) or {}
+        fund_score = _safe_float(cached_fund.get("fundamental_score"), 0.0) or None
+
+        # Level 1: Bayesian Posterior Win Prob
+        ai_prior = ml_prob_map.get(sym.upper())
+        prior = ai_prior if (ai_prior is not None and 0.12 <= ai_prior <= 0.85) else 0.42
+        posterior = prior
+        if tech.get("weekly_trend") == "Bullish":
+            posterior = float(qm.probability.bayes_posterior(posterior, 0.68, 0.44))
+        elif tech.get("weekly_trend") == "Bearish":
+            posterior = float(qm.probability.bayes_posterior(posterior, 0.34, 0.56))
+
+        rs_3m = _safe_float(tech.get("rs_3m"), 0.0)
+        if rs_3m >= 4.0:
+            posterior = float(qm.probability.bayes_posterior(posterior, 0.62, 0.45))
+        elif rs_3m <= -8.0:
+            posterior = float(qm.probability.bayes_posterior(posterior, 0.38, 0.55))
+
+        if fund_score is not None and fund_score >= 70:
+            posterior = float(qm.probability.bayes_posterior(posterior, 0.62, 0.47))
+        posterior = float(np.clip(posterior, 0.15, 0.82))
+
+        # Level 8 & 6: Kelly Criterion & Gambler's Ruin
+        rr = max(0.5, _safe_float(tech.get("risk_reward"), 1.5))
+        full_kelly = float(np.clip(_safe_float(qm.risk.kelly_bet_fraction(posterior, rr), 0.0), 0.0, 0.50))
+        half_kelly = full_kelly * 0.5
+        capped_alloc_pct = round(min(half_kelly * 100.0, 15.0), 1)
+        p_step = float(np.clip(posterior, 0.05, 0.95))
+        p_reach = 0.50 if abs(p_step - 0.5) < 1e-4 else _safe_float(qm.stochastic.gamblers_ruin_unfair(3, 6, p_step), 0.5)
+        ruin_3r_pct = round(max(0.0, min(1.0, 1.0 - p_reach)) * 100.0, 1)
+
+        # Level 2 & 10: Sharpe, t-Stat, PSR (Skew & Kurtosis Adjusted)
+        daily_sigma = float(np.std(log_ret, ddof=1))
+        ann_vol = daily_sigma * math.sqrt(252.0)
+        ann_ret = float(np.mean(log_ret)) * 252.0
+        excess = log_ret - rf_daily
+        sd_ex = max(float(np.std(excess, ddof=1)), 1e-6)
+        sr_daily = float(np.mean(excess)) / sd_ex
+        sr_ann = sr_daily * math.sqrt(252.0)
+        years = max(n_ret / 252.0, 0.3)
+        t_stat = _safe_float(qm.statistics.sharpe_t_stat(sr_ann, years), 0.0)
+        skew = _safe_float(stats.skew(log_ret), 0.0)
+        kurt = _safe_float(stats.kurtosis(log_ret, fisher=False), 3.0)
+        psr_pct = round(_safe_float(qm.research.probabilistic_sharpe_ratio(sr_daily, 0.0, n_ret, skew, kurt), 0.5) * 100.0, 1)
+
+        # Level 5 & 6: Autocorrelation Regime, ADF, Half-Life, GARCH(1,1) Vol & Drag
+        ac1 = _safe_float(qm.time_series.autocorrelation(log_ret, lag=1), 0.0)
+        ac5 = _safe_float(qm.time_series.autocorrelation(log_ret, lag=5), 0.0)
+        if ac1 >= 0.045:
+            ts_regime = "Trending"
+        elif ac1 <= -0.045:
+            ts_regime = "Mean-Reverting"
+        else:
+            ts_regime = "Balanced"
+
+        adf = qm.time_series.adf_test(log_p, lags=1)
+        adf_stat = _safe_float(adf.get("stat"), 0.0)
+        try:
+            hl_raw = float(qm.time_series.half_life_from_series(log_p))
+            hl_days = round(hl_raw, 1) if (math.isfinite(hl_raw) and 0.5 <= hl_raw <= 250.0) else None
+        except Exception:
+            hl_days = None
+
+        garch_vars = qm.time_series.garch_variance_path(log_ret, omega=1e-6, alpha=0.07, beta=0.90)
+        garch_ann_vol = math.sqrt(max(float(garch_vars[-1]), 1e-10) * 252.0)
+        realized_20d = float(np.std(log_ret[-20:], ddof=1)) * math.sqrt(252.0)
+        vol_ratio = garch_ann_vol / max(ann_vol, 1e-4)
+        if vol_ratio <= 0.88:
+            vol_regime = "Vol Squeeze"
+        elif vol_ratio >= 1.12:
+            vol_regime = "Vol Expanding"
+        else:
+            vol_regime = "Normal Vol"
+        vol_drag_pct = round(_safe_float(qm.stochastic.volatility_drag(ann_vol), 0.0) * 100.0, 2)
+
+        # Level 9: Microstructure Slippage
+        avg_turnover_cr = _safe_float(tech.get("avg_turnover_cr"), 0.0)
+        if avg_turnover_cr <= 0 and "Volume" in sub_df.columns:
+            v20 = pd.to_numeric(sub_df["Volume"], errors="coerce").dropna().tail(20).mean()
+            avg_turnover_cr = (float(v20) * price) / 1e7 if v20 > 0 else 25.0
+        avg_turnover_rs = max(avg_turnover_cr * 1e7, 1e7)
+        slip_5l_bps = round(_safe_float(qm.microstructure.sqrt_impact(daily_sigma, 500_000.0, avg_turnover_rs, y=0.8), 0.0) * 10000.0, 1)
+        slip_25l_bps = round(_safe_float(qm.microstructure.sqrt_impact(daily_sigma, 2_500_000.0, avg_turnover_rs, y=0.8), 0.0) * 10000.0, 1)
+
+        # Quant Composite Score (0–100)
+        kelly_pts = min(30.0, (capped_alloc_pct / 15.0) * 30.0)
+        psr_pts = min(25.0, max(0.0, (psr_pct - 30.0) / 70.0) * 25.0)
+        rr_pts = min(14.0, (min(rr, 3.5) / 3.5) * 14.0) + (6.0 if tech.get("weekly_trend") == "Bullish" else 0.0)
+        vol_pts = (10.0 if vol_regime == "Vol Squeeze" else (7.0 if vol_regime == "Normal Vol" else 3.0)) + max(0.0, 5.0 - vol_drag_pct)
+        liq_pts = 10.0 if slip_5l_bps <= 3.0 else (7.0 if slip_5l_bps <= 10.0 else 4.0)
+        quant_score = round(min(99.0, max(10.0, kelly_pts + psr_pts + rr_pts + vol_pts + liq_pts)), 1)
+
+        stock_rows.append(
+            {
+                "symbol": sym,
+                "name": meta.get("name", sym),
+                "sector": sector,
+                "owned": sym.upper() in owned_set,
+                "price": round(price, 2),
+                "change_1d_pct": round(change_1d, 2),
+                "weekly_trend": tech.get("weekly_trend", "Neutral"),
+                "setup_type": tech.get("setup_type", "Range"),
+                "expected_swing_pct": round(_safe_float(tech.get("expected_swing_pct"), 0.0), 1),
+                "risk_reward": round(rr, 2),
+                "quant_score": quant_score,
+                "bayes_win_pct": round(posterior * 100.0, 1),
+                "has_ai_prior": ai_prior is not None,
+                "full_kelly_pct": round(full_kelly * 100.0, 1),
+                "half_kelly_pct": round(half_kelly * 100.0, 1),
+                "capped_alloc_pct": capped_alloc_pct,
+                "ruin_3r_pct": ruin_3r_pct,
+                "ann_return_pct": round(ann_ret * 100.0, 1),
+                "sharpe_ann": round(sr_ann, 2),
+                "t_stat": round(t_stat, 2),
+                "psr_pct": psr_pct,
+                "autocorr_lag1": round(ac1, 3),
+                "autocorr_lag5": round(ac5, 3),
+                "ts_regime": ts_regime,
+                "adf_stat": round(adf_stat, 2),
+                "half_life_days": hl_days,
+                "garch_vol_pct": round(garch_ann_vol * 100.0, 1),
+                "realized_20d_vol_pct": round(realized_20d * 100.0, 1),
+                "vol_regime": vol_regime,
+                "vol_drag_pct": vol_drag_pct,
+                "avg_turnover_cr": round(avg_turnover_cr, 1),
+                "slip_5l_bps": slip_5l_bps,
+                "slip_25l_bps": slip_25l_bps,
+            }
+        )
+
+    stock_rows.sort(key=lambda x: x["quant_score"], reverse=True)
+
+    # =========================================================================
+    # FULL NIFTY 100 LEDOIT-WOLF COVARIANCE, PCA & MIN-VARIANCE STABILIZERS
+    # =========================================================================
+    # Use stocks with full ~1Y history (>=200 days) so newly listed IPOs don't truncate the 1Y covariance window
+    full_hist_syms = [s["symbol"] for s in stock_rows if len(close_map[s["symbol"]]) >= 200]
+    if len(full_hist_syms) < 20:
+        full_hist_syms = [s["symbol"] for s in stock_rows]
+    price_df = pd.DataFrame({sym: close_map[sym] for sym in full_hist_syms}).ffill().dropna()
+    ret_df = np.log(price_df / price_df.shift(1)).dropna()
+    used_syms = list(ret_df.columns)
+    R_mat = ret_df.to_numpy(dtype=float)
+
+    cov_raw = np.cov(R_mat, rowvar=False, ddof=1)
+    cov_lw, lw_delta = qm.linear_algebra.ledoit_wolf_covariance(R_mat)
+    cond_raw = _safe_float(qm.linear_algebra.condition_number(cov_raw), 0.0)
+    cond_lw = _safe_float(qm.linear_algebra.condition_number(cov_lw), 0.0)
+    pca_ratios = np.asarray(qm.linear_algebra.pca_explained_variance(cov_lw), dtype=float)
+    eff_bets = float(1.0 / max(float(np.sum(pca_ratios ** 2)), 1e-6))
+
+    n100_pca_labels = [
+        "PC1 (Broad NIFTY Market Beta)",
+        "PC2 (Domestic Cyclicals vs Defensives)",
+        "PC3 (IT / Export vs Domestic Financials)",
+        "PC4 (PSU / Energy vs Private Compounders)",
+        "PC5 (Rate-Sensitive Credit vs Commodities)",
+        "PC6 (Mid-Tier Large Cap Rotation)",
+    ]
+    pca_factors = []
+    cum = 0.0
+    for i in range(min(6, len(pca_ratios))):
+        pct = float(pca_ratios[i]) * 100.0
+        cum += pct
+        pca_factors.append(
+            {
+                "component": f"PC{i + 1}",
+                "label": n100_pca_labels[i] if i < len(n100_pca_labels) else f"PC{i + 1}",
+                "variance_pct": round(pct, 1),
+                "cumulative_pct": round(cum, 1),
+            }
+        )
+
+    eq_w = np.ones(len(used_syms), dtype=float) / max(len(used_syms), 1)
+    opt_w = _project_long_only_min_var(cov_lw, max_weight=0.06)
+    eq_ann_vol = math.sqrt(max(float(eq_w @ cov_lw @ eq_w), 1e-10) * 252.0) * 100.0
+    opt_ann_vol = math.sqrt(max(float(opt_w @ cov_lw @ opt_w), 1e-10) * 252.0) * 100.0
+    vol_red_pct = ((eq_ann_vol - opt_ann_vol) / max(eq_ann_vol, 1e-6)) * 100.0
+
+    stock_vols = np.sqrt(np.maximum(np.diag(cov_lw), 1e-10) * 252.0) * 100.0
+    row_by_sym = {r["symbol"]: r for r in stock_rows}
+    min_var_stabilizers = []
+    for i, sym in enumerate(used_syms):
+        w_pct = float(opt_w[i]) * 100.0
+        if w_pct >= 0.8:
+            r_info = row_by_sym.get(sym, {})
+            min_var_stabilizers.append(
+                {
+                    "symbol": sym,
+                    "sector": r_info.get("sector", "Other"),
+                    "owned": bool(r_info.get("owned", False)),
+                    "min_var_weight_pct": round(w_pct, 1),
+                    "ann_vol_pct": round(float(stock_vols[i]), 1),
+                    "sharpe_ann": r_info.get("sharpe_ann", 0.0),
+                    "psr_pct": r_info.get("psr_pct", 50.0),
+                }
+            )
+    min_var_stabilizers.sort(key=lambda x: x["min_var_weight_pct"], reverse=True)
+
+    # =========================================================================
+    # NIFTY 100 INTRA-SECTOR COINTEGRATED PAIRS & OU HALF-LIFE SCANNER
+    # =========================================================================
+    n100_pairs: list[dict[str, Any]] = []
+    total_pairs_tested = 0
+    for sector, syms in sector_buckets.items():
+        if len(syms) < 2:
+            continue
+        for i in range(len(syms)):
+            for j in range(i + 1, len(syms)):
+                sym_a, sym_b = syms[i], syms[j]
+                if sym_a not in close_map or sym_b not in close_map:
+                    continue
+                total_pairs_tested += 1
+                pdf = pd.DataFrame({"a": close_map[sym_a], "b": close_map[sym_b]}).dropna()
+                if len(pdf) < 120:
+                    continue
+                la = np.log(pdf["a"].to_numpy(dtype=float))
+                lb = np.log(pdf["b"].to_numpy(dtype=float))
+                corr = float(np.corrcoef(np.diff(la), np.diff(lb))[0, 1])
+                if not math.isfinite(corr) or corr < 0.42:
+                    continue
+
+                beta_h, alpha_h = qm.time_series.hedge_ratio(la, lb)
+                spread = la - float(beta_h) * lb - float(alpha_h)
+                adf_res = qm.time_series.adf_test(spread, lags=1)
+                adf_stat = _safe_float(adf_res.get("stat"), 0.0)
+                is_coint = bool(adf_res.get("stationary_5pct", False))
+
+                try:
+                    hl = float(qm.time_series.half_life_from_series(spread))
+                    hl_days = round(hl, 1) if (math.isfinite(hl) and 1.0 <= hl <= 90.0) else None
+                except Exception:
+                    hl_days = None
+
+                sp_sd = float(np.std(spread, ddof=1))
+                z = float((spread[-1] - float(np.mean(spread))) / sp_sd) if sp_sd > 1e-8 else 0.0
+
+                # Keep cointegrated pairs OR high-correlation pairs with extreme spread divergence
+                if not is_coint and abs(z) < 1.8:
+                    continue
+
+                if z >= 1.5:
+                    sig = f"Favor {sym_b} / Rich {sym_a}"
+                elif z <= -1.5:
+                    sig = f"Favor {sym_a} / Rich {sym_b}"
+                else:
+                    sig = "Spread Near Equilibrium"
+
+                n100_pairs.append(
+                    {
+                        "stock_a": sym_a,
+                        "stock_b": sym_b,
+                        "sector": sector,
+                        "owned_a": sym_a.upper() in owned_set,
+                        "owned_b": sym_b.upper() in owned_set,
+                        "correlation": round(corr, 2),
+                        "hedge_ratio": round(float(beta_h), 2),
+                        "adf_stat": round(adf_stat, 2),
+                        "cointegrated": is_coint,
+                        "half_life_days": hl_days,
+                        "current_zscore": round(z, 2),
+                        "signal": sig,
+                    }
+                )
+
+    n100_pairs.sort(key=lambda x: (0 if x["cointegrated"] else 1, -abs(x["current_zscore"])))
+    coint_total = sum(1 for p in n100_pairs if p["cointegrated"])
+
+    # Summary regime breakdown
+    summary = {
+        "stocks_analyzed": len(stock_rows),
+        "positive_kelly_count": sum(1 for r in stock_rows if r["capped_alloc_pct"] >= 3.0),
+        "high_psr_count": sum(1 for r in stock_rows if r["psr_pct"] >= 80.0),
+        "vol_squeeze_count": sum(1 for r in stock_rows if r["vol_regime"] == "Vol Squeeze"),
+        "trending_count": sum(1 for r in stock_rows if r["ts_regime"] == "Trending"),
+        "mean_reverting_count": sum(1 for r in stock_rows if r["ts_regime"] == "Mean-Reverting"),
+        "cointegrated_pairs_found": coint_total,
+        "total_sector_pairs_tested": total_pairs_tested,
+        "sectors": sorted({r["sector"] for r in stock_rows}),
+    }
+
+    result = {
+        "_cached_ts": time.time(),
+        "computed_at": datetime.now(timezone.utc).isoformat(),
+        "compute_sec": round(time.time() - t0, 2),
+        "summary": summary,
+        "stocks": stock_rows,
+        "covariance_pca": {
+            "n_assets": len(used_syms),
+            "n_obs_days": len(ret_df),
+            "shrinkage_intensity_pct": round(float(lw_delta) * 100.0, 1),
+            "raw_condition_number": round(cond_raw, 1),
+            "shrunk_condition_number": round(cond_lw, 1),
+            "effective_independent_bets": round(eff_bets, 1),
+            "top3_cumulative_pct": pca_factors[2]["cumulative_pct"] if len(pca_factors) >= 3 else 0.0,
+            "factors": pca_factors,
+        },
+        "min_variance": {
+            "equal_weight_vol_pct": round(eq_ann_vol, 1),
+            "min_var_vol_pct": round(opt_ann_vol, 1),
+            "vol_reduction_pct": round(vol_red_pct, 1),
+            "stabilizers": min_var_stabilizers[:18],
+        },
+        "cointegrated_pairs": n100_pairs[:30],
+    }
+
+    save_portfolio_state(NIFTY100_QUANT_CACHE_KEY, result)
     return result

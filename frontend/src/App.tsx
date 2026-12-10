@@ -33,6 +33,7 @@ import {
   fetchMarketPulse,
   fetchMasterRank,
   fetchMlJob,
+  fetchNifty100QuantLab,
   fetchPortfolioAudit,
   fetchPortfolioJob,
   fetchPortfolioQuantLab,
@@ -76,6 +77,7 @@ import type {
   MarketPulse,
   MasterRankData,
   MlPredictionJob,
+  Nifty100QuantLabData,
   PortfolioAuditData,
   PortfolioJob,
   PortfolioQuantLabData,
@@ -128,6 +130,8 @@ export default function App() {
   const [loadingCfaRisk, setLoadingCfaRisk] = useState<boolean>(false)
   const [quantLab, setQuantLab] = useState<PortfolioQuantLabData | null>(null)
   const [loadingQuantLab, setLoadingQuantLab] = useState<boolean>(false)
+  const [nifty100Quant, setNifty100Quant] = useState<Nifty100QuantLabData | null>(null)
+  const [loadingNifty100Quant, setLoadingNifty100Quant] = useState<boolean>(false)
 
   // Smart Money, Orders Won & Venn-ML state
   const [smartMoneyData, setSmartMoneyData] = useState<SmartMoneyVennData | null>(null)
@@ -310,6 +314,18 @@ export default function App() {
       // ignore
     } finally {
       setLoadingQuantLab(false)
+    }
+  }, [])
+
+  const loadNifty100Quant = useCallback(async (force = false) => {
+    setLoadingNifty100Quant(true)
+    try {
+      const data = await fetchNifty100QuantLab(force)
+      setNifty100Quant(data)
+    } catch {
+      // ignore
+    } finally {
+      setLoadingNifty100Quant(false)
     }
   }, [])
 
@@ -571,6 +587,7 @@ export default function App() {
     loadSellPlan(false)
     loadCfaRisk(false)
     loadQuantLab(false)
+    loadNifty100Quant(false)
     loadSectors(false)
     loadWatchlist()
     loadPortfolio()
@@ -815,12 +832,15 @@ export default function App() {
           />
         )}
 
-        {/* SECTION 0.65: QUANT MATH LAB (qtmath · 10 LEVELS) */}
+        {/* SECTION 0.65: QUANT MATH LAB (qtmath · NIFTY 100 + PORTFOLIO · 10 LEVELS) */}
         {(viewMode === 'both' || viewMode === 'quant') && (
           <QuantLabPanel
             data={quantLab}
+            nifty100Data={nifty100Quant}
             loading={loadingQuantLab}
-            onRefresh={() => loadQuantLab(true)}
+            loadingNifty100={loadingNifty100Quant}
+            onRefreshPortfolio={() => loadQuantLab(true)}
+            onRefreshNifty100={() => loadNifty100Quant(true)}
             onSelectStock={(sym) => setSelectedSymbol(sym)}
           />
         )}

@@ -1378,3 +1378,101 @@ export interface PortfolioQuantLabData {
     matrix: OptionHedgeQuote[]
   }
 }
+
+export interface Nifty100QuantStock {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  price: number
+  change_1d_pct: number
+  weekly_trend: string
+  setup_type: string
+  expected_swing_pct: number
+  risk_reward: number
+  quant_score: number
+  bayes_win_pct: number
+  has_ai_prior: boolean
+  full_kelly_pct: number
+  half_kelly_pct: number
+  capped_alloc_pct: number
+  ruin_3r_pct: number
+  ann_return_pct: number
+  sharpe_ann: number
+  t_stat: number
+  psr_pct: number
+  autocorr_lag1: number
+  autocorr_lag5: number
+  ts_regime: string
+  adf_stat: number
+  half_life_days: number | null
+  garch_vol_pct: number
+  realized_20d_vol_pct: number
+  vol_regime: string
+  vol_drag_pct: number
+  avg_turnover_cr: number
+  slip_5l_bps: number
+  slip_25l_bps: number
+}
+
+export interface Nifty100QuantPair {
+  stock_a: string
+  stock_b: string
+  sector: string
+  owned_a: boolean
+  owned_b: boolean
+  correlation: number
+  hedge_ratio: number
+  adf_stat: number
+  cointegrated: boolean
+  half_life_days: number | null
+  current_zscore: number
+  signal: string
+}
+
+export interface Nifty100QuantLabData {
+  computed_at: string
+  compute_sec: number
+  summary: {
+    stocks_analyzed: number
+    positive_kelly_count: number
+    high_psr_count: number
+    vol_squeeze_count: number
+    trending_count: number
+    mean_reverting_count: number
+    cointegrated_pairs_found: number
+    total_sector_pairs_tested: number
+    sectors: string[]
+  }
+  stocks: Nifty100QuantStock[]
+  covariance_pca: {
+    n_assets: number
+    n_obs_days: number
+    shrinkage_intensity_pct: number
+    raw_condition_number: number
+    shrunk_condition_number: number
+    effective_independent_bets: number
+    top3_cumulative_pct: number
+    factors: {
+      component: string
+      label: string
+      variance_pct: number
+      cumulative_pct: number
+    }[]
+  }
+  min_variance: {
+    equal_weight_vol_pct: number
+    min_var_vol_pct: number
+    vol_reduction_pct: number
+    stabilizers: {
+      symbol: string
+      sector: string
+      owned: boolean
+      min_var_weight_pct: number
+      ann_vol_pct: number
+      sharpe_ann: number
+      psr_pct: number
+    }[]
+  }
+  cointegrated_pairs: Nifty100QuantPair[]
+}

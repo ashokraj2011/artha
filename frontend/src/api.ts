@@ -6,6 +6,7 @@ import type {
   MarketPulse,
   MasterRankData,
   MlPredictionJob,
+  Nifty100QuantLabData,
   OptionHedgeQuote,
   PortfolioAuditData,
   PortfolioJob,
@@ -263,6 +264,12 @@ export async function fetchDarkHorsesJob(jobId: string): Promise<DarkHorsesJob> 
 export async function fetchPortfolioQuantLab(refresh = false): Promise<PortfolioQuantLabData> {
   const res = await fetch(`${API_BASE}/quant/portfolio${refresh ? '?refresh=true' : ''}`)
   if (!res.ok) throw new Error('Failed to compute Quant Math Lab analytics')
+  return res.json()
+}
+
+export async function fetchNifty100QuantLab(refresh = false): Promise<Nifty100QuantLabData> {
+  const res = await fetch(`${API_BASE}/quant/nifty100${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to compute NIFTY 100 Quant Math analytics')
   return res.json()
 }
 

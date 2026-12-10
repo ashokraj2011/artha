@@ -17,7 +17,7 @@ from .portfolio import (
     portfolio_manager,
 )
 from .predictor import get_latest_ml_prediction, predictor_manager
-from .quant_lab import compute_portfolio_quant_lab, price_option_hedge
+from .quant_lab import compute_nifty100_quant_lab, compute_portfolio_quant_lab, price_option_hedge
 from .scanner import get_market_pulse, get_stock_deep_dive, scan_manager
 from .sectors import get_sector_rotation
 from .sell_engine import compute_portfolio_sell_plan
@@ -340,6 +340,14 @@ def quant_portfolio_lab(refresh: bool = Query(default=False)) -> dict:
         return compute_portfolio_quant_lab(force_refresh=refresh)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Quant Math Lab error: {exc}")
+
+
+@app.get("/api/quant/nifty100")
+def quant_nifty100_lab(refresh: bool = Query(default=False)) -> dict:
+    try:
+        return compute_nifty100_quant_lab(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"NIFTY 100 Quant Math Lab error: {exc}")
 
 
 @app.get("/api/quant/option-pricer")
