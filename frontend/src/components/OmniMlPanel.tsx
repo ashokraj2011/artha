@@ -20,7 +20,8 @@ interface OmniMlPanelProps {
   onSelectStock: (symbol: string) => void
 }
 
-type ActionFilter = 'all' | 'actionable' | 'strong' | 'pullback' | 'consensus'
+type ActionFilter = 'all' | 'actionable' | 'strong' | 'pullback' | 'consensus' | 'avoid'
+type OwnershipFilter = 'all' | 'owned' | 'new'
 
 function actionBadgeCls(verdict: OmniMlItem['action_verdict']): string {
   if (verdict === 'Strong Buy') return 'border-emerald-400/50 bg-emerald-500/20 text-emerald-300'
@@ -37,7 +38,7 @@ function fmtDelta(v: number): string {
 
 export function OmniMlPanel({ data, loading, onRefresh, onSelectStock }: OmniMlPanelProps) {
   const [actionFilter, setActionFilter] = useState<ActionFilter>('all')
-  const [hideOwned, setHideOwned] = useState<boolean>(false)
+  const [ownershipFilter, setOwnershipFilter] = useState<OwnershipFilter>('all')
   const [excludeItRealty, setExcludeItRealty] = useState<boolean>(false)
   const [sectorFilter, setSectorFilter] = useState<string>('ALL')
   const [searchQuery, setSearchQuery] = useState<string>('')
@@ -46,8 +47,9 @@ export function OmniMlPanel({ data, loading, onRefresh, onSelectStock }: OmniMlP
   const filtered = useMemo(() => {
     const raw = data?.items ?? []
     const q = searchQuery.trim().toLowerCase()
-    return raw.filter((item) => {
-      if (hideOwned && item.is_owned) return false
+    const list = raw.filter((item) => {
+      if (ownershipFilter === 'owned' && !item.is_owned) return false
+      if (ownershipFilter === 'new' && item.is_owned) return false
       if (excludeItRealty) {
         const s = item.sector.toLowerCase()
         if (s.includes('tech') || s.includes('software') || s.includes('real')) return false
@@ -59,12 +61,18 @@ export function OmniMlPanel({ data, loading, onRefresh, onSelectStock }: OmniMlP
       if (actionFilter === 'strong' && item.action_verdict !== 'Strong Buy') return false
       if (actionFilter === 'pullback' && item.action_verdict !== 'Buy on Pullback') return false
       if (actionFilter === 'consensus' && item.engines_agreeing < 4) return false
+      if (actionFilter === 'avoid' && item.action_verdict !== 'Avoid / Wait') return false
       if (q && !item.symbol.toLowerCase().includes(q) && !item.company_name.toLowerCase().includes(q) && !item.sector.toLowerCase().includes(q)) {
         return false
       }
       return true
     })
-  }, [data, hideOwned, excludeItRealty, sectorFilter, actionFilter, searchQuery])
+    // When inspecting Avoid / Wait, surface the weakest / riskiest stocks first
+    if (actionFilter === 'avoid') {
+      list.sort((a, b) => a.omni_win_prob_pct - b.omni_win_prob_pct || a.engines_agreeing - b.engines_agreeing)
+    }
+    return list
+  }, [data, ownershipFilter, excludeItRealty, sectorFilter, actionFilter, searchQuery])
 
   if (loading && !data) {
     return (
@@ -155,8 +163,9 @@ export function OmniMlPanel({ data, loading, onRefresh, onSelectStock }: OmniMlP
             <div className="mt-1 text-xs font-bold text-white">{arch.layer2_name}</div>
             <div className="mt-1 font-mono-num text-[11px] text-slate-400">
               <strong className="text-emerald-300">{summary.strong_buy_count}</strong> Strong Buy ·{' '}
-              <strong className="text-sky-300">{summary.pullback_buy_count}</strong> Buy Pullback ·{' '}
-              <strong className="text-amber-300">{summary.high_consensus_count}</strong> with 4+ Engines Agreeing
+              <strong className="text-sky-300">{summary.pullback_buy_count}</strong> Pullback ·{' '}
+              <strong className="text-rose-300">{summary.avoid_count ?? 0}</strong> Avoid ·{' '}
+              <strong className="text-amber-300">{summary.owned_count ?? 0}</strong> Portfolio
             </div>
           </div>
 
@@ -182,20 +191,29 @@ export function OmniMlPanel({ data, loading, onRefresh, onSelectStock }: OmniMlP
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              ['all', `All (${data.items.length})`],
-              ['actionable', 'Actionable Buys'],
-              ['strong', `Strong Buy (${summary.strong_buy_count})`],
-              ['pullback', `Buy Pullback (${summary.pullback_buy_count})`],
-              ['consensus', `4+ Engines Agree (${summary.high_consensus_count})`],
+              ['all', `All (${data.items.length})`, 'emerald'],
+              ['actionable', 'Actionable Buys', 'emerald'],
+              ['strong', `Strong Buy (${summary.strong_buy_count})`, 'emerald'],
+              ['pullback', `Buy Pullback (${summary.pullback_buy_count})`, 'sky'],
+              ['consensus', `4+ Engines (${summary.high_consensus_count})`, 'amber'],
+              ['avoid', `Avoid / Wait (${summary.avoid_count ?? 0})`, 'rose'],
             ] as const
-          ).map(([id, lbl]) => (
+          ).map(([id, lbl, tone]) => (
             <button
               key={id}
               onClick={() => setActionFilter(id)}
               className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                 actionFilter === id
-                  ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                  : 'border border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                  ? tone === 'rose'
+                    ? 'border border-rose-400/55 bg-rose-500/20 text-rose-200'
+                    : tone === 'sky'
+                      ? 'border border-sky-400/50 bg-sky-500/20 text-sky-200'
+                      : tone === 'amber'
+                        ? 'border border-amber-400/50 bg-amber-500/20 text-amber-200'
+                        : 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                  : tone === 'rose'
+                    ? 'border border-rose-500/25 bg-rose-950/15 text-rose-300/80 hover:text-rose-200'
+                    : 'border border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
               }`}
             >
               {lbl}
@@ -204,15 +222,31 @@ export function OmniMlPanel({ data, loading, onRefresh, onSelectStock }: OmniMlP
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 text-xs">
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-slate-200">
-            <input
-              type="checkbox"
-              checked={hideOwned}
-              onChange={(e) => setHideOwned(e.target.checked)}
-              className="accent-emerald-500"
-            />
-            New Only (Hide Owned)
-          </label>
+          {/* 3-Way Ownership Filter: All / My Portfolio Only / New Ideas Only */}
+          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5">
+            {(
+              [
+                ['all', 'All'],
+                ['owned', `My Portfolio (${summary.owned_count ?? 0})`],
+                ['new', 'New Only'],
+              ] as const
+            ).map(([id, lbl]) => (
+              <button
+                key={id}
+                onClick={() => setOwnershipFilter(id)}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                  ownershipFilter === id
+                    ? id === 'owned'
+                      ? 'bg-sky-500/25 text-sky-200'
+                      : 'bg-emerald-500/20 text-emerald-200'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-slate-200">
             <input
               type="checkbox"
@@ -247,53 +281,61 @@ export function OmniMlPanel({ data, loading, onRefresh, onSelectStock }: OmniMlP
         </div>
       </div>
 
-      {/* TOP 3 UNIFIED OMNI-ML CONVICTION CARDS WITH PROBABILITY WATERFALL */}
+      {/* TOP 3 UNIFIED OMNI-ML CONVICTION (OR AVOID ALERT) CARDS */}
       {top3.length > 0 && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {top3.map((item, idx) => (
-            <button
-              key={item.symbol}
-              onClick={() => onSelectStock(item.symbol)}
-              className={`group flex flex-col justify-between rounded-2xl border p-4 text-left transition hover:shadow-xl ${
-                idx === 0
-                  ? 'border-emerald-400/50 bg-gradient-to-b from-emerald-950/25 via-[#101829] to-[#0B101D] hover:border-emerald-300'
-                  : 'border-slate-800 bg-gradient-to-b from-[#101729] to-[#0B101D] hover:border-emerald-500/45'
-              }`}
-            >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded bg-emerald-400 px-1.5 py-0.5 font-mono-num text-[11px] font-black text-slate-950">
-                        #{idx + 1}
-                      </span>
-                      <span className="text-base font-extrabold text-white group-hover:text-emerald-300">
-                        {item.symbol}
-                      </span>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                        {item.index_tier}
-                      </span>
-                      {item.is_owned && (
-                        <span className="rounded border border-sky-500/35 bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold text-sky-300">
-                          Owned
+          {top3.map((item, idx) => {
+            const isAvoidMode = actionFilter === 'avoid' || item.action_verdict === 'Avoid / Wait'
+            return (
+              <button
+                key={item.symbol}
+                onClick={() => onSelectStock(item.symbol)}
+                className={`group flex flex-col justify-between rounded-2xl border p-4 text-left transition hover:shadow-xl ${
+                  isAvoidMode
+                    ? 'border-rose-500/45 bg-gradient-to-b from-rose-950/25 via-[#171222] to-[#0B101D] hover:border-rose-400'
+                    : idx === 0
+                      ? 'border-emerald-400/50 bg-gradient-to-b from-emerald-950/25 via-[#101829] to-[#0B101D] hover:border-emerald-300'
+                      : 'border-slate-800 bg-gradient-to-b from-[#101729] to-[#0B101D] hover:border-emerald-500/45'
+                }`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-mono-num text-[11px] font-black ${
+                            isAvoidMode ? 'bg-rose-500 text-white' : 'bg-emerald-400 text-slate-950'
+                          }`}
+                        >
+                          #{idx + 1}
                         </span>
-                      )}
+                        <span className="text-base font-extrabold text-white group-hover:text-emerald-300">
+                          {item.symbol}
+                        </span>
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                          {item.index_tier}
+                        </span>
+                        {item.is_owned && (
+                          <span className="rounded border border-sky-500/35 bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold text-sky-300">
+                            Owned
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                        {item.company_name} · {item.sector}
+                      </div>
                     </div>
-                    <div className="mt-0.5 truncate text-[11px] text-slate-400">
-                      {item.company_name} · {item.sector}
-                    </div>
-                  </div>
 
-                  <div className="text-right font-mono-num">
-                    <div className="text-2xl font-black leading-none text-emerald-300">
-                      {item.omni_win_prob_pct.toFixed(1)}%
-                    </div>
-                    <div className="mt-0.5 text-[9px] uppercase tracking-wider text-slate-400">
-                      Omni Win ({item.omni_edge_pct >= 0 ? '+' : ''}
-                      {item.omni_edge_pct.toFixed(1)}%)
+                    <div className="text-right font-mono-num">
+                      <div className={`text-2xl font-black leading-none ${isAvoidMode ? 'text-rose-400' : 'text-emerald-300'}`}>
+                        {item.omni_win_prob_pct.toFixed(1)}%
+                      </div>
+                      <div className="mt-0.5 text-[9px] uppercase tracking-wider text-slate-400">
+                        Omni Win ({item.omni_edge_pct >= 0 ? '+' : ''}
+                        {item.omni_edge_pct.toFixed(1)}%)
+                      </div>
                     </div>
                   </div>
-                </div>
 
                 {/* Action + Consensus Strip */}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -381,7 +423,8 @@ export function OmniMlPanel({ data, loading, onRefresh, onSelectStock }: OmniMlP
                 </span>
               </div>
             </button>
-          ))}
+            )
+          })}
         </div>
       )}
 

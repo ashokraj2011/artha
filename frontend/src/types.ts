@@ -1715,6 +1715,9 @@ export interface OmniMlData {
     total_scored: number
     strong_buy_count: number
     pullback_buy_count: number
+    avoid_count?: number
+    wait_dip_count?: number
+    owned_count?: number
     high_consensus_count: number
     sectors: string[]
   }

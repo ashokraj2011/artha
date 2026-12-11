@@ -29,7 +29,7 @@ import numpy as np
 import qtmath as qm
 
 from .cache import DB_PATH, _db_lock, get_cached_fundamental, get_portfolio_state, save_portfolio_state
-from .portfolio import get_holding_map
+from .portfolio import get_holding_map, get_portfolio_snapshot
 from .predictor import FEATURE_COLS, SLIPPAGE_PCT, get_latest_ml_prediction, score_custom_symbols_with_ml
 from .sectors import get_sector_rotation
 from .sentiment import get_market_buzz
@@ -205,9 +205,17 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
     for d in dh_data.get("items") or []:
         dh_map[str(d["symbol"]).upper()] = d
 
-    # Score Dark Horses not in NIFTY 100 ML list using persisted Layer-1 50-feature model
-    extra_dh_syms = [s for s in dh_map.keys() if s not in ml_map]
-    extra_ml_scores = score_custom_symbols_with_ml(extra_dh_syms) if extra_dh_syms else {}
+    # User's Live Portfolio Equities (so "My Portfolio Only" & "Avoid / Wait" cover EVERY held equity!)
+    pf_snap = get_portfolio_snapshot()
+    pf_items = (pf_snap.get("job") or {}).get("items") or []
+    pf_map: dict[str, dict[str, Any]] = {}
+    for ph in pf_items:
+        if ph.get("asset_type", "Equity") == "Equity" and float(ph.get("cur_val") or 0) > 0:
+            pf_map[str(ph["symbol"]).upper()] = ph
+
+    # Score Dark Horses + Portfolio Equities not already in NIFTY 100 ML list using Layer-1 model
+    extra_syms = sorted((set(dh_map.keys()) | set(pf_map.keys())) - set(ml_map.keys()))
+    extra_ml_scores = score_custom_symbols_with_ml(extra_syms) if extra_syms else {}
 
     # Time-Series Overview (Sectors + Cap Segments)
     ts_ov = get_portfolio_state("timeseries_overview_v1") or {}
@@ -226,17 +234,19 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
     buzz_map = buzz_data.get("by_symbol") or {}
     holding_map = get_holding_map()
 
-    # Unified candidate universe: all NIFTY 100 + Dark Horses
-    all_syms = sorted(set(ml_map.keys()) | set(q_map.keys()) | set(dh_map.keys()))
+    # Unified candidate universe: all NIFTY 100 + Dark Horses + ALL User Portfolio Equities
+    all_syms = sorted(set(ml_map.keys()) | set(q_map.keys()) | set(dh_map.keys()) | set(pf_map.keys()))
 
     items: list[dict[str, Any]] = []
     for sym in all_syms:
         m = ml_map.get(sym)
         q = q_map.get(sym)
         dh = dh_map.get(sym)
+        pf = pf_map.get(sym)
         sm = sm_map.get(sym)
         ex_ml = extra_ml_scores.get(sym)
         cfa_cached = get_cached_fundamental(f"CFA_V2::{sym}", ttl_seconds=86400 * 30) or {}
+        fund_cached = get_cached_fundamental(sym, ttl_seconds=86400 * 30) or {}
         bz = buzz_map.get(sym)
 
         # Basic metadata & live price
@@ -244,6 +254,8 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             (m or {}).get("price")
             or (q or {}).get("price")
             or (dh or {}).get("price")
+            or (pf or {}).get("live_price")
+            or (pf or {}).get("ltp")
             or 0.0
         )
         if price <= 0:
@@ -253,24 +265,29 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             (m or {}).get("company_name")
             or (dh or {}).get("company_name")
             or (q or {}).get("name")
+            or (pf or {}).get("company_name")
+            or fund_cached.get("company_name")
             or sym
         )
         sector = (
             (m or {}).get("sector")
             or (dh or {}).get("sector")
             or (q or {}).get("sector")
+            or (pf or {}).get("sector")
+            or fund_cached.get("sector")
             or "Diversified"
         )
         index_tier = (
             "Dark Horse"
             if (dh is not None and sym not in q_map)
-            else ((m or {}).get("index_tier") or "NIFTY 100")
+            else ((m or {}).get("index_tier") or (pf or {}).get("index_tier") or "Portfolio" if pf and sym not in q_map else "NIFTY 100")
         )
-        is_owned = sym in holding_map
+        is_owned = (sym in holding_map) or (pf is not None)
         rsi14 = float(
             (m or {}).get("rsi14")
             or (dh or {}).get("rsi14")
             or (ex_ml or {}).get("rsi14")
+            or (pf or {}).get("rsi14")
             or 52.0
         )
         rr = max(
@@ -279,6 +296,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
                 (m or {}).get("risk_reward")
                 or (dh or {}).get("risk_reward")
                 or (q or {}).get("risk_reward")
+                or (pf or {}).get("risk_reward")
                 or 1.6
             ),
         )
@@ -286,24 +304,34 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             (m or {}).get("expected_swing_pct")
             or (dh or {}).get("expected_swing_pct")
             or (q or {}).get("expected_swing_pct")
+            or (pf or {}).get("expected_swing_pct")
             or 6.0
         )
         stop_loss_pct = float(
             (m or {}).get("stop_loss_pct")
             or (dh or {}).get("stop_loss_pct")
+            or (pf or {}).get("stop_loss_pct")
             or 4.5
         )
         target_price = float(
             (m or {}).get("chart_target_1")
             or (dh or {}).get("target_1")
+            or (pf or {}).get("target_1")
             or round(price * (1.0 + expected_swing_pct / 100.0), 2)
         )
         stop_loss = float(
             (dh or {}).get("stop_loss")
+            or (pf or {}).get("stop_loss")
             or round(price * (1.0 - stop_loss_pct / 100.0), 2)
         )
-        setup_type = (m or {}).get("setup_type") or (dh or {}).get("setup_type") or (q or {}).get("setup_type") or "Neutral"
-        change_1d = float((m or {}).get("change_1d_pct") or (q or {}).get("change_1d_pct") or 0.0)
+        setup_type = (
+            (m or {}).get("setup_type")
+            or (dh or {}).get("setup_type")
+            or (q or {}).get("setup_type")
+            or (pf or {}).get("setup_type")
+            or "Neutral"
+        )
+        change_1d = float((m or {}).get("change_1d_pct") or (q or {}).get("change_1d_pct") or (pf or {}).get("day_chg_pct") or 0.0)
 
         # =====================================================================
         # LAYER 1 BASELINE: 50-FEATURE CAUSAL PRICE + QTMATH + TS + SECTOR ML
@@ -438,7 +466,13 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             if (dh and dh.get("sloan_accrual_pct") is not None)
             else (cfa_cached.get("forensics") or {}).get("sloan_accrual_pct")
         )
-        fund_score = float((m or {}).get("fundamental_score") or (dh or {}).get("fundamental_score") or 62.0)
+        fund_score = float(
+            (m or {}).get("fundamental_score")
+            or (dh or {}).get("fundamental_score")
+            or (pf or {}).get("fundamental_score")
+            or fund_cached.get("fundamental_score")
+            or 62.0
+        )
 
         if cfa_grade == "A+":
             d_cfa += 0.20
@@ -502,12 +536,17 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             d_ts -= 0.07
 
         # Chart structure + Weekly trend alignment
-        weekly_ok = (q or {}).get("weekly_trend") == "Bullish" or (dh or {}).get("weekly_trend") == "Bullish"
+        weekly_ok = (
+            (q or {}).get("weekly_trend") == "Bullish"
+            or (dh or {}).get("weekly_trend") == "Bullish"
+            or (pf or {}).get("weekly_trend") == "Bullish"
+        )
         if weekly_ok and setup_type in ("Breakout Base", "Support Pullback", "Momentum Trend"):
             d_ts += 0.10
             engines_agreeing += 1
         elif setup_type == "Downtrend":
-            d_ts -= 0.22
+            d_ts -= 0.28
+            key_signals.append("Chart Downtrend")
 
         d_ts = max(-0.32, min(0.30, d_ts))
         if d_ts >= 0.08:
@@ -547,9 +586,9 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         suggested_rs_per_1l = int(round(100_000.0 * (omni_kelly_pct / 100.0), -2))
 
         # Action & Entry Style Classification
-        if setup_type == "Downtrend" or omni_prob_pct < 38.0:
+        if setup_type == "Downtrend" or omni_prob_pct < 40.0 or (engines_agreeing <= 1 and omni_prob_pct < 44.0):
             action_verdict = "Avoid / Wait"
-            entry_style = "Downtrend — Stay Aside"
+            entry_style = "Downtrend — Exit/Trim or Stay Aside" if setup_type == "Downtrend" else "Weak Multi-Engine Edge — Avoid"
             action_rank = 5
         elif rsi14 >= 73.0 and omni_prob_pct >= 52.0:
             action_verdict = "Wait for Dip"
@@ -640,6 +679,9 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
 
     strong_cnt = sum(1 for x in public_items if x["action_verdict"] == "Strong Buy")
     pullback_cnt = sum(1 for x in public_items if x["action_verdict"] == "Buy on Pullback")
+    avoid_cnt = sum(1 for x in public_items if x["action_verdict"] == "Avoid / Wait")
+    wait_dip_cnt = sum(1 for x in public_items if x["action_verdict"] == "Wait for Dip")
+    owned_cnt = sum(1 for x in public_items if x["is_owned"])
     high_agree_cnt = sum(1 for x in public_items if x["engines_agreeing"] >= 4)
 
     result = {
@@ -660,6 +702,9 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             "total_scored": len(public_items),
             "strong_buy_count": strong_cnt,
             "pullback_buy_count": pullback_cnt,
+            "avoid_count": avoid_cnt,
+            "wait_dip_count": wait_dip_cnt,
+            "owned_count": owned_cnt,
             "high_consensus_count": high_agree_cnt,
             "sectors": sorted({x["sector"] for x in public_items}),
         },
