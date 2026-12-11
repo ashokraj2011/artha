@@ -15,8 +15,9 @@ import {
   CheckCircle2,
   AlertTriangle,
 } from 'lucide-react'
-import type { PortfolioAuditData, PortfolioHoldingItem, PortfolioJob } from '../types'
+import type { PortfolioAuditData, PortfolioHoldingItem, PortfolioJob, ZerodhaStatus } from '../types'
 import { PortfolioAuditPanel } from './PortfolioAuditPanel'
+import { ZerodhaConnectCard } from './ZerodhaConnectCard'
 
 type PortfolioSortKey =
   | 'cur_val'
@@ -36,6 +37,9 @@ interface PortfolioSectionProps {
   activeAnalysisJob: PortfolioJob | null
   onRunAnalysis: () => void
   onImportHoldings: (rawText: string) => Promise<void>
+  zerodhaStatus?: ZerodhaStatus | null
+  onZerodhaStatusChange?: (next: ZerodhaStatus) => void
+  onAfterZerodhaSync?: () => void
   selectedSymbol: string | null
   onSelectStock: (symbol: string) => void
 }
@@ -96,6 +100,9 @@ export function PortfolioSection({
   activeAnalysisJob,
   onRunAnalysis,
   onImportHoldings,
+  zerodhaStatus,
+  onZerodhaStatusChange,
+  onAfterZerodhaSync,
   selectedSymbol,
   onSelectStock,
 }: PortfolioSectionProps) {
@@ -262,6 +269,17 @@ export function PortfolioSection({
                 style={{ width: `${Math.max(4, activeAnalysisJob.percent)}%` }}
               />
             </div>
+          </div>
+        )}
+
+        {/* Zerodha Kite Live Connect & Holdings Sync Card */}
+        {onZerodhaStatusChange && onAfterZerodhaSync && (
+          <div className="mt-4">
+            <ZerodhaConnectCard
+              status={zerodhaStatus ?? null}
+              onStatusChange={onZerodhaStatusChange}
+              onAfterSync={onAfterZerodhaSync}
+            />
           </div>
         )}
 

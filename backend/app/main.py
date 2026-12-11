@@ -3,6 +3,7 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from .cache import get_latest_scan, init_db
@@ -32,6 +33,14 @@ from .watchlist import (
     delete_watchlist_item,
     list_watchlist_live,
     update_watchlist_item,
+)
+from .zerodha import (
+    FRONTEND_APP_URL,
+    disconnect_zerodha,
+    get_zerodha_status,
+    handle_zerodha_callback,
+    save_zerodha_config,
+    sync_zerodha_holdings,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -420,3 +429,75 @@ def sync_all_status(job_id: str) -> dict:
     if not job:
         raise HTTPException(status_code=404, detail="Sync-All job not found")
     return job
+
+
+class ZerodhaConfigRequest(BaseModel):
+    api_key: str = Field(..., min_length=6, max_length=64)
+    api_secret: str = Field(..., min_length=8, max_length=128)
+    redirect_url: Optional[str] = Field(default=None, max_length=256)
+
+
+@app.get("/api/zerodha/status")
+def zerodha_status() -> dict:
+    return get_zerodha_status()
+
+
+@app.post("/api/zerodha/config")
+def zerodha_save_config(req: ZerodhaConfigRequest) -> dict:
+    try:
+        return save_zerodha_config(req.api_key, req.api_secret, req.redirect_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/zerodha/callback", response_class=HTMLResponse)
+def zerodha_oauth_callback(
+    request_token: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+) -> HTMLResponse:
+    if status != "success" or not request_token:
+        return HTMLResponse(
+            content=f"""<!doctype html><html><body style="background:#070B14;color:#fda4af;font-family:system-ui;padding:40px;text-align:center;">
+            <h2>Zerodha Login Cancelled or Failed</h2>
+            <p>No valid request_token was received. <a href="{FRONTEND_APP_URL}?zerodha=error" style="color:#38bdf8;">Return to Artha</a></p>
+            </body></html>""",
+            status_code=400,
+        )
+    try:
+        res = handle_zerodha_callback(request_token)
+        cnt = res["sync"]["total_holdings"]
+        cash = res["sync"].get("available_cash_rs")
+        cash_txt = f"₹{cash:,.0f}" if cash is not None else "synced"
+        return HTMLResponse(
+            content=f"""<!doctype html><html><head><meta http-equiv="refresh" content="1;url={FRONTEND_APP_URL}?zerodha=connected"></head>
+            <body style="background:#070B14;color:#e2e8f0;font-family:system-ui;padding:48px;text-align:center;">
+            <h2 style="color:#34d399;">Zerodha Kite Connected &amp; Synced!</h2>
+            <p>Imported <strong>{cnt}</strong> live holdings (Available Cash: <strong>{cash_txt}</strong>).</p>
+            <p style="color:#94a3b8;font-size:13px;">Redirecting back to Artha...</p>
+            <a href="{FRONTEND_APP_URL}?zerodha=connected" style="color:#38bdf8;">Click here if not redirected</a>
+            </body></html>"""
+        )
+    except Exception as exc:
+        return HTMLResponse(
+            content=f"""<!doctype html><html><body style="background:#070B14;color:#fda4af;font-family:system-ui;padding:40px;text-align:center;">
+            <h2>Zerodha Sync Error</h2>
+            <p>{str(exc)}</p>
+            <a href="{FRONTEND_APP_URL}?zerodha=error" style="color:#38bdf8;">Return to Artha</a>
+            </body></html>""",
+            status_code=400,
+        )
+
+
+@app.post("/api/zerodha/sync")
+def zerodha_sync_now() -> dict:
+    try:
+        return {"ok": True, "sync": sync_zerodha_holdings(), "status": get_zerodha_status()}
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Zerodha live sync failed: {exc}")
+
+
+@app.post("/api/zerodha/disconnect")
+def zerodha_disconnect(clear_credentials: bool = Query(default=False)) -> dict:
+    return disconnect_zerodha(clear_credentials=clear_credentials)

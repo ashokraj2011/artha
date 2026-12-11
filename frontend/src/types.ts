@@ -1738,3 +1738,31 @@ export interface SyncAllJob {
   elapsed_seconds: number
   error: string | null
 }
+
+export interface ZerodhaSyncSummary {
+  total_holdings: number
+  equities: number
+  etfs: number
+  mutual_funds: number
+  total_invested_rs: number
+  total_current_rs: number
+  available_cash_rs: number | null
+  added_symbols: string[]
+  removed_symbols: string[]
+  synced_at: string
+}
+
+export interface ZerodhaStatus {
+  configured: boolean
+  connected: boolean
+  has_api_secret: boolean
+  api_key_preview: string
+  redirect_url: string
+  login_url: string | null
+  user_name: string | null
+  user_id: string | null
+  available_cash_rs: number | null
+  last_sync_at: string | null
+  last_sync_summary: ZerodhaSyncSummary | null
+  session_note: string | null
+}

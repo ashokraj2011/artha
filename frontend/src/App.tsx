@@ -48,6 +48,7 @@ import {
   fetchSyncAllJob,
   fetchTimeSeriesOverview,
   fetchWatchlist,
+  fetchZerodhaStatus,
   importPortfolioHoldings,
   saveXBearerToken,
   startDarkHorsesScan,
@@ -99,6 +100,7 @@ import type {
   TimeSeriesOverviewData,
   UniverseId,
   WatchlistData,
+  ZerodhaStatus,
 } from './types'
 
 type PageViewMode = 'brief' | 'omni' | 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner'
@@ -149,6 +151,7 @@ export default function App() {
   const [loadingOmniMl, setLoadingOmniMl] = useState<boolean>(false)
   const [isSyncingAll, setIsSyncingAll] = useState<boolean>(false)
   const [syncAllJob, setSyncAllJob] = useState<SyncAllJob | null>(null)
+  const [zerodhaStatus, setZerodhaStatus] = useState<ZerodhaStatus | null>(null)
 
   // Smart Money, Orders Won & Venn-ML state
   const [smartMoneyData, setSmartMoneyData] = useState<SmartMoneyVennData | null>(null)
@@ -375,6 +378,15 @@ export default function App() {
       // ignore
     } finally {
       setLoadingOmniMl(false)
+    }
+  }, [])
+
+  const loadZerodhaStatus = useCallback(async () => {
+    try {
+      const st = await fetchZerodhaStatus()
+      setZerodhaStatus(st)
+    } catch {
+      // ignore
     }
   }, [])
 
@@ -692,9 +704,17 @@ export default function App() {
     loadNifty100Quant(false)
     loadTsOverview(false)
     loadOmniMl(false)
+    loadZerodhaStatus()
     loadSectors(false)
     loadWatchlist()
     loadPortfolio()
+
+    // Handle redirect back from official Zerodha Kite OAuth callback
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('zerodha') === 'connected') {
+      setViewMode('portfolio')
+      window.history.replaceState({}, '', window.location.pathname)
+    }
     fetchLatestScan()
       .then((res) => {
         if (res.has_data && res.scan) {
@@ -1060,6 +1080,16 @@ export default function App() {
               activeAnalysisJob={activePortfolioJob}
               onRunAnalysis={runPortfolioAnalysis}
               onImportHoldings={handleImportPortfolio}
+              zerodhaStatus={zerodhaStatus}
+              onZerodhaStatusChange={(next) => setZerodhaStatus(next)}
+              onAfterZerodhaSync={() => {
+                loadPortfolio()
+                loadSellPlan(true)
+                loadCfaRisk(true)
+                loadQuantLab(true)
+                loadOmniMl(true)
+                loadMasterRank()
+              }}
               selectedSymbol={selectedSymbol}
               onSelectStock={(sym) => setSelectedSymbol(sym)}
             />

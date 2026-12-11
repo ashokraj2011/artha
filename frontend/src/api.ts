@@ -23,6 +23,8 @@ import type {
   TimeSeriesOverviewData,
   UniverseId,
   WatchlistData,
+  ZerodhaStatus,
+  ZerodhaSyncSummary,
 } from './types'
 
 const API_BASE = '/api'
@@ -332,5 +334,45 @@ export async function startSyncAll(): Promise<{ job_id: string; status: string }
 export async function fetchSyncAllJob(jobId: string): Promise<SyncAllJob> {
   const res = await fetch(`${API_BASE}/sync-all/${encodeURIComponent(jobId)}`)
   if (!res.ok) throw new Error('Failed to poll Sync All status')
+  return res.json()
+}
+
+export async function fetchZerodhaStatus(): Promise<ZerodhaStatus> {
+  const res = await fetch(`${API_BASE}/zerodha/status`)
+  if (!res.ok) throw new Error('Failed to check Zerodha Kite status')
+  return res.json()
+}
+
+export async function saveZerodhaConfig(payload: {
+  api_key: string
+  api_secret: string
+  redirect_url?: string
+}): Promise<ZerodhaStatus> {
+  const res = await fetch(`${API_BASE}/zerodha/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to save Zerodha credentials')
+  }
+  return res.json()
+}
+
+export async function syncZerodhaNow(): Promise<{ ok: boolean; sync: ZerodhaSyncSummary; status: ZerodhaStatus }> {
+  const res = await fetch(`${API_BASE}/zerodha/sync`, { method: 'POST' })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Zerodha live sync failed')
+  }
+  return res.json()
+}
+
+export async function disconnectZerodha(clearCredentials = false): Promise<ZerodhaStatus> {
+  const res = await fetch(`${API_BASE}/zerodha/disconnect${clearCredentials ? '?clear_credentials=true' : ''}`, {
+    method: 'POST',
+  })
+  if (!res.ok) throw new Error('Failed to disconnect Zerodha')
   return res.json()
 }
