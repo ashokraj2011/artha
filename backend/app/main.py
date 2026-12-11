@@ -6,9 +6,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
+from .alerts import create_alert_rule, delete_alert_rule, evaluate_all_alerts, update_alert_rule
 from .cache import get_latest_scan, init_db
 from .cfa import compute_portfolio_cfa_risk
 from .dark_horses import dark_horses_manager
+from .fluid_dynamics import compute_fluid_dynamics
+from .lead_lag import compute_lead_lag_radar, query_stock_lead_lag
 from .master_rank import compute_master_leaderboard
 from .omni_ml import compute_omni_ml_predictions
 from .portfolio import (
@@ -222,6 +225,7 @@ class WatchlistCreateRequest(BaseModel):
     status: str = Field(default="watching")
     setup_type: str = Field(default="")
     notes: str = Field(default="")
+    list_name: str = Field(default="")
 
 
 class WatchlistUpdateRequest(BaseModel):
@@ -232,6 +236,7 @@ class WatchlistUpdateRequest(BaseModel):
     qty: Optional[int] = None
     exit_price: Optional[float] = None
     notes: Optional[str] = None
+    list_name: Optional[str] = None
 
 
 @app.get("/api/watchlist")
@@ -250,6 +255,7 @@ def create_watchlist(req: WatchlistCreateRequest) -> dict:
         status=req.status,
         setup_type=req.setup_type,
         notes=req.notes,
+        list_name=req.list_name,
     )
 
 
@@ -264,6 +270,7 @@ def patch_watchlist(item_id: str, req: WatchlistUpdateRequest) -> dict:
         qty=req.qty,
         exit_price=req.exit_price,
         notes=req.notes,
+        list_name=req.list_name,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Watchlist item not found")
@@ -275,6 +282,65 @@ def remove_watchlist(item_id: str) -> dict:
     ok = delete_watchlist_item(item_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Watchlist item not found")
+    return {"deleted": True}
+
+
+class AlertRuleCreateRequest(BaseModel):
+    symbol: str = Field(..., min_length=1)
+    rule_type: str = Field(..., min_length=1)
+    threshold: float
+    note: str = Field(default="")
+    severity: Optional[str] = None
+
+
+class AlertRuleUpdateRequest(BaseModel):
+    enabled: Optional[bool] = None
+    acknowledged: Optional[bool] = None
+    threshold: Optional[float] = None
+    note: Optional[str] = None
+
+
+@app.get("/api/alerts")
+def get_alerts() -> dict:
+    try:
+        return evaluate_all_alerts()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Alerts evaluation error: {exc}")
+
+
+@app.post("/api/alerts")
+def add_alert(req: AlertRuleCreateRequest) -> dict:
+    try:
+        return create_alert_rule(
+            symbol=req.symbol,
+            rule_type=req.rule_type,
+            threshold=req.threshold,
+            note=req.note,
+            severity=req.severity,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.patch("/api/alerts/{rule_id}")
+def patch_alert(rule_id: str, req: AlertRuleUpdateRequest) -> dict:
+    updated = update_alert_rule(
+        rule_id=rule_id,
+        enabled=req.enabled,
+        acknowledged=req.acknowledged,
+        threshold=req.threshold,
+        note=req.note,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Alert rule not found")
+    return updated
+
+
+@app.delete("/api/alerts/{rule_id}")
+def remove_alert(rule_id: str) -> dict:
+    ok = delete_alert_rule(rule_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Alert rule not found")
     return {"deleted": True}
 
 
@@ -360,6 +426,32 @@ def quant_nifty100_lab(refresh: bool = Query(default=False)) -> dict:
         return compute_nifty100_quant_lab(force_refresh=refresh)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"NIFTY 100 Quant Math Lab error: {exc}")
+
+
+@app.get("/api/quant/fluid-dynamics")
+def quant_fluid_dynamics(refresh: bool = Query(default=False)) -> dict:
+    try:
+        return compute_fluid_dynamics(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Fluid Dynamics Lab error: {exc}")
+
+
+@app.get("/api/quant/lead-lag")
+def quant_lead_lag_radar(refresh: bool = Query(default=False)) -> dict:
+    try:
+        return compute_lead_lag_radar(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lead-Lag Echo Radar error: {exc}")
+
+
+@app.get("/api/quant/lead-lag/{symbol}")
+def quant_lead_lag_stock(symbol: str, refresh: bool = Query(default=False)) -> dict:
+    try:
+        return query_stock_lead_lag(symbol=symbol, force_refresh=refresh)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Stock Lead-Lag lookup error: {exc}")
 
 
 @app.get("/api/quant/option-pricer")

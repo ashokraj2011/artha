@@ -32,6 +32,7 @@ import yfinance as yf
 from scipy import stats as scipy_stats
 
 from .cache import DB_PATH, _db_lock, get_cached_fundamental, get_portfolio_state, save_portfolio_state
+from .dark_horses import YOUNG_NICHE_RADAR
 from .portfolio import get_holding_map, get_portfolio_snapshot
 from .predictor import FEATURE_COLS, SLIPPAGE_PCT, get_latest_ml_prediction, score_custom_symbols_with_ml
 from .scanner import _extract_symbol_df, get_market_pulse
@@ -210,6 +211,10 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
     for d in dh_data.get("items") or []:
         dh_map[str(d["symbol"]).upper()] = d
 
+    young_radar_map: dict[str, dict[str, str]] = {
+        yr["symbol"].upper(): yr for yr in YOUNG_NICHE_RADAR
+    }
+
     # User's Live Portfolio Equities (so "My Portfolio Only" & "Avoid / Wait" cover EVERY held equity!)
     pf_snap = get_portfolio_snapshot()
     pf_items = (pf_snap.get("job") or {}).get("items") or []
@@ -218,8 +223,8 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         if ph.get("asset_type", "Equity") == "Equity" and float(ph.get("cur_val") or 0) > 0:
             pf_map[str(ph["symbol"]).upper()] = ph
 
-    # Score Dark Horses + Portfolio Equities not already in NIFTY 100 ML list using Layer-1 model
-    extra_syms = sorted((set(dh_map.keys()) | set(pf_map.keys())) - set(ml_map.keys()))
+    # Score Dark Horses + Young Niche Radar + Portfolio Equities not already in NIFTY 100 ML list using Layer-1 model
+    extra_syms = sorted((set(dh_map.keys()) | set(young_radar_map.keys()) | set(pf_map.keys())) - set(ml_map.keys()))
     extra_ml_scores = score_custom_symbols_with_ml(extra_syms) if extra_syms else {}
 
     # Batch-download FRESH live 1Y candles for ALL portfolio equities + extra Dark Horses
@@ -311,8 +316,8 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
     buzz_map = buzz_data.get("by_symbol") or {}
     holding_map = get_holding_map()
 
-    # Unified candidate universe: all NIFTY 100 + Dark Horses + ALL User Portfolio Equities
-    all_syms = sorted(set(ml_map.keys()) | set(q_map.keys()) | set(dh_map.keys()) | set(pf_map.keys()))
+    # Unified candidate universe: all NIFTY 100 + Dark Horses + Young Niche Radar + ALL User Portfolio Equities
+    all_syms = sorted(set(ml_map.keys()) | set(q_map.keys()) | set(dh_map.keys()) | set(young_radar_map.keys()) | set(pf_map.keys()))
 
     items: list[dict[str, Any]] = []
     for sym in all_syms:
@@ -340,11 +345,13 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         if price <= 0:
             continue
 
+        yr_meta = young_radar_map.get(sym)
         company_name = (
             (m or {}).get("company_name")
             or (dh or {}).get("company_name")
             or (q or {}).get("name")
             or (pf or {}).get("company_name")
+            or (yr_meta or {}).get("name")
             or fund_cached.get("company_name")
             or sym
         )
@@ -353,13 +360,18 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             or (dh or {}).get("sector")
             or (q or {}).get("sector")
             or (pf or {}).get("sector")
+            or (yr_meta or {}).get("sector")
             or fund_cached.get("sector")
             or "Diversified"
         )
         index_tier = (
-            "Dark Horse"
-            if (dh is not None and sym not in q_map)
-            else ((m or {}).get("index_tier") or (pf or {}).get("index_tier") or "Portfolio" if pf and sym not in q_map else "NIFTY 100")
+            "Young Niche"
+            if (yr_meta is not None and sym not in q_map and pf is None)
+            else (
+                "Dark Horse"
+                if (dh is not None and sym not in q_map)
+                else ((m or {}).get("index_tier") or (pf or {}).get("index_tier") or "Portfolio" if pf and sym not in q_map else "NIFTY 100")
+            )
         )
         is_owned = (sym in holding_map) or (pf is not None)
         rsi14 = float(

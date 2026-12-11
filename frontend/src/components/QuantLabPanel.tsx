@@ -7,6 +7,7 @@ import {
   Briefcase,
   Calculator,
   CheckCircle2,
+  GitBranch,
   GitCompare,
   Globe,
   Layers,
@@ -16,9 +17,12 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Waves,
 } from 'lucide-react'
 import { fetchOptionHedgeQuote } from '../api'
 import type { Nifty100QuantLabData, OptionHedgeQuote, PortfolioQuantLabData } from '../types'
+import { FluidDynamicsPanel } from './FluidDynamicsPanel'
+import { LeadLagPanel } from './LeadLagPanel'
 
 interface QuantLabPanelProps {
   data: PortfolioQuantLabData | null
@@ -30,7 +34,7 @@ interface QuantLabPanelProps {
   onSelectStock: (symbol: string) => void
 }
 
-type QuantScope = 'nifty100' | 'portfolio'
+type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag'
 type StockQuickFilter = 'all' | 'squeeze' | 'high_psr' | 'trending' | 'mean_rev'
 type SortKey = 'quant_score' | 'capped_alloc_pct' | 'psr_pct' | 'sharpe_ann' | 'garch_vol_pct' | 'vol_drag_pct' | 'slip_5l_bps'
 
@@ -182,16 +186,40 @@ export function QuantLabPanel({
                 <Briefcase className="h-3.5 w-3.5" />
                 My Portfolio &amp; Hedging
               </button>
+              <button
+                onClick={() => setScope('fluid')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  scope === 'fluid'
+                    ? 'border border-sky-400/50 bg-sky-500/20 text-sky-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Waves className="h-3.5 w-3.5" />
+                Fluid Dynamics
+              </button>
+              <button
+                onClick={() => setScope('leadlag')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  scope === 'leadlag'
+                    ? 'border border-violet-400/50 bg-violet-500/20 text-violet-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <GitBranch className="h-3.5 w-3.5" />
+                Who Moves Next?
+              </button>
             </div>
 
-            <button
-              onClick={() => (scope === 'nifty100' ? onRefreshNifty100() : onRefreshPortfolio())}
-              disabled={scope === 'nifty100' ? loadingNifty100 : loading}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3.5 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${(scope === 'nifty100' ? loadingNifty100 : loading) ? 'animate-spin' : ''}`} />
-              {(scope === 'nifty100' ? loadingNifty100 : loading) ? 'Computing...' : 'Refresh'}
-            </button>
+            {scope !== 'fluid' && scope !== 'leadlag' && (
+              <button
+                onClick={() => (scope === 'nifty100' ? onRefreshNifty100() : onRefreshPortfolio())}
+                disabled={scope === 'nifty100' ? loadingNifty100 : loading}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3.5 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${(scope === 'nifty100' ? loadingNifty100 : loading) ? 'animate-spin' : ''}`} />
+                {(scope === 'nifty100' ? loadingNifty100 : loading) ? 'Computing...' : 'Refresh'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -257,6 +285,16 @@ export function QuantLabPanel({
           </p>
         </div>
       )}
+
+      {/* ===================================================================== */}
+      {/* VIEW C: MARKET FLUID DYNAMICS (STOCHASTIC CONTINUUM PHYSICS)          */}
+      {/* ===================================================================== */}
+      {scope === 'fluid' && <FluidDynamicsPanel onSelectStock={onSelectStock} />}
+
+      {/* ===================================================================== */}
+      {/* VIEW D: CROSS-STOCK LEAD-LAG ECHO ENGINE ("WHO MOVES NEXT?")          */}
+      {/* ===================================================================== */}
+      {scope === 'leadlag' && <LeadLagPanel onSelectStock={onSelectStock} />}
 
       {/* ===================================================================== */}
       {/* VIEW A: FULL NIFTY 100 MARKET QUANT LAB (100 STOCKS)                  */}

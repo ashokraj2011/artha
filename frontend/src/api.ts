@@ -1,7 +1,11 @@
 import type {
+  AlertsData,
+  AlertRuleItem,
   CfaPortfolioRiskData,
   DarkHorsesData,
   DarkHorsesJob,
+  FluidDynamicsData,
+  LeadLagRadarData,
   MarketBuzzData,
   MarketPulse,
   MasterRankData,
@@ -18,6 +22,7 @@ import type {
   SmartMoneyJob,
   SmartMoneyVennData,
   StockDetail,
+  StockLeadLagData,
   SyncAllJob,
   TimeSeriesAnalysisData,
   TimeSeriesOverviewData,
@@ -279,6 +284,27 @@ export async function fetchNifty100QuantLab(refresh = false): Promise<Nifty100Qu
   return res.json()
 }
 
+export async function fetchFluidDynamics(refresh = false): Promise<FluidDynamicsData> {
+  const res = await fetch(`${API_BASE}/quant/fluid-dynamics${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to compute Market Fluid Dynamics analytics')
+  return res.json()
+}
+
+export async function fetchLeadLagRadar(refresh = false): Promise<LeadLagRadarData> {
+  const res = await fetch(`${API_BASE}/quant/lead-lag${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to compute Lead-Lag Echo Radar')
+  return res.json()
+}
+
+export async function fetchStockLeadLag(symbol: string): Promise<StockLeadLagData> {
+  const res = await fetch(`${API_BASE}/quant/lead-lag/${encodeURIComponent(symbol)}`)
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Lead-Lag lookup failed for ${symbol}`)
+  }
+  return res.json()
+}
+
 export async function fetchOptionHedgeQuote(params: {
   strike_offset_pct: number
   days_to_expiry: number
@@ -374,5 +400,49 @@ export async function disconnectZerodha(clearCredentials = false): Promise<Zerod
     method: 'POST',
   })
   if (!res.ok) throw new Error('Failed to disconnect Zerodha')
+  return res.json()
+}
+
+export async function fetchAlerts(): Promise<AlertsData> {
+  const res = await fetch(`${API_BASE}/alerts`)
+  if (!res.ok) throw new Error('Failed to evaluate setup alerts')
+  return res.json()
+}
+
+export async function createAlertRuleApi(payload: {
+  symbol: string
+  rule_type: string
+  threshold: number
+  note?: string
+  severity?: 'critical' | 'opportunity' | 'info'
+}): Promise<AlertRuleItem> {
+  const res = await fetch(`${API_BASE}/alerts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to create alert rule')
+  }
+  return res.json()
+}
+
+export async function updateAlertRuleApi(
+  ruleId: string,
+  payload: { enabled?: boolean; acknowledged?: boolean; threshold?: number; note?: string }
+): Promise<AlertRuleItem> {
+  const res = await fetch(`${API_BASE}/alerts/${encodeURIComponent(ruleId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) throw new Error('Failed to update alert rule')
+  return res.json()
+}
+
+export async function deleteAlertRuleApi(ruleId: string): Promise<{ deleted: boolean }> {
+  const res = await fetch(`${API_BASE}/alerts/${encodeURIComponent(ruleId)}`, { method: 'DELETE' })
+  if (!res.ok) throw new Error('Failed to delete alert rule')
   return res.json()
 }

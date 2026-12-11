@@ -765,6 +765,7 @@ export interface WatchlistItem {
   stop_loss: number
   qty: number
   status: 'watching' | 'active' | 'closed'
+  list_name?: string
   setup_type: string
   notes: string
   exit_price: number | null
@@ -1765,4 +1766,244 @@ export interface ZerodhaStatus {
   last_sync_at: string | null
   last_sync_summary: ZerodhaSyncSummary | null
   session_note: string | null
+}
+
+export interface FluidMarketFlow {
+  nifty_spot: number
+  nifty_chg_1d_pct: number
+  india_vix: number
+  market_reynolds: number
+  market_regime: string
+  playbook: string
+  nifty_peclet: number
+  nifty_venturi: number
+  nifty_fp_low_20d_pct: number
+  nifty_fp_high_20d_pct: number
+  midcap_reynolds: number
+  midcap_regime: string
+  shear_stress_ratio: number
+  non_newtonian_state: string
+}
+
+export interface FluidSectorChamber {
+  id: string
+  sector: string
+  price: number
+  chg_1d_pct: number
+  ret_5d_pct: number
+  ret_20d_pct: number
+  rel_5d_pct: number
+  rel_20d_pct: number
+  flux_index: number
+  chamber_role: string
+  reynolds: number
+  flow_regime: string
+  peclet: number
+  venturi_score: number
+  fp_expected_20d_pct: number
+}
+
+export interface FluidStockItem {
+  symbol: string
+  name: string
+  sector: string
+  tier: string
+  owned: boolean
+  price: number
+  chg_1d_pct: number
+  ret_5d_pct: number
+  ret_20d_pct: number
+  reynolds: number
+  efficiency_ratio: number
+  flow_regime: string
+  peclet: number
+  peclet_label: string
+  venturi_score: number
+  vol_squeeze_ratio: number
+  viscosity_score: number
+  viscosity_label: string
+  median_turnover_cr: number
+  crash_thickening: number
+  stagnation_status: string
+  fp_expected_20d_pct: number
+  fp_band_low_pct: number
+  fp_band_high_pct: number
+  fp_prob_up5_pct: number
+  fp_prob_dn5_pct: number
+  fp_asymmetry: number
+  above_sma50: boolean
+  above_sma200: boolean
+  fluid_score: number
+  fluid_verdict: string
+}
+
+export interface FluidDynamicsData {
+  updated_at: string
+  elapsed_seconds: number
+  market_flow: FluidMarketFlow
+  portfolio_fluid: {
+    owned_analyzed: number
+    avg_reynolds: number
+    avg_viscosity: number
+    laminar_up_count: number
+    turbulent_count: number
+    high_viscosity_count: number
+    venturi_ready_count: number
+  }
+  summary: {
+    total_stocks: number
+    venturi_breakout_count: number
+    laminar_current_count: number
+    stagnation_support_count: number
+    turbulent_count: number
+    high_viscosity_trap_count: number
+    inflow_sectors: string[]
+    outflow_sectors: string[]
+  }
+  sector_flux: FluidSectorChamber[]
+  stocks: FluidStockItem[]
+}
+
+export interface AlertRuleItem {
+  id: string
+  symbol: string
+  rule_type: string
+  rule_label: string
+  threshold: number
+  severity: 'critical' | 'opportunity' | 'info'
+  note: string
+  enabled: boolean
+  acknowledged: boolean
+  live_price: number
+  change_1d_pct: number
+  current_value: number
+  distance_pct: number | null
+  distance_label: string
+  triggered: boolean
+  created_at?: string
+  updated_at?: string
+}
+
+export interface TriggeredAlertItem {
+  id: string
+  source: 'custom_rule' | 'watchlist' | 'fluid_dynamics' | 'portfolio_guard'
+  symbol: string
+  severity: 'critical' | 'opportunity' | 'info'
+  title: string
+  detail: string
+  live_price: number
+  change_1d_pct: number
+  can_ack: boolean
+}
+
+export interface AlertsData {
+  updated_at: string
+  rule_types: Record<string, string>
+  triggered: TriggeredAlertItem[]
+  rules: AlertRuleItem[]
+  counts: {
+    total_triggered: number
+    custom_triggered: number
+    critical: number
+    opportunity: number
+    active_rules: number
+    total_rules: number
+  }
+}
+
+export interface LeadLagEchoEdge {
+  leader: string
+  leader_sector: string
+  leader_price: number
+  leader_chg_1d_pct: number
+  leader_trigger_pct: number
+  follower: string
+  follower_name: string
+  follower_sector: string
+  follower_tier: string
+  follower_owned: boolean
+  follower_price: number
+  follower_chg_1d_pct: number
+  follower_ret_5d_pct: number
+  same_sector: boolean
+  events_count: number
+  best_lag_days: number
+  win_rate_pct: number
+  avg_next_1d_pct: number
+  avg_next_3d_pct: number
+  avg_next_5d_pct: number
+  excess_lift_pct: number
+  t_stat: number
+  lag_corr_3d: number
+  oos_verified: boolean
+  h1_3d_pct: number
+  h2_3d_pct: number
+  unpriced_now: boolean
+  echo_score: number
+}
+
+export interface LeadLagUpstreamLeader {
+  leader: string
+  leader_name: string
+  leader_sector: string
+  leader_price: number
+  leader_chg_1d_pct: number
+  leader_firing_today: boolean
+  same_sector: boolean
+  events_count: number
+  best_lag_days: number
+  win_rate_pct: number
+  avg_next_1d_pct: number
+  avg_next_3d_pct: number
+  avg_next_5d_pct: number
+  excess_lift_pct: number
+  t_stat: number
+  oos_verified: boolean
+  echo_score: number
+}
+
+export interface StockLeadLagData {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  price: number
+  chg_1d_pct: number
+  trigger_threshold_pct: number
+  as_of: string
+  downstream: LeadLagEchoEdge[]
+  upstream: LeadLagUpstreamLeader[]
+}
+
+export interface LeadLagRadarData {
+  updated_at: string
+  elapsed_seconds: number
+  as_of: string
+  universe_count: number
+  trading_days_modeled: number
+  summary: {
+    active_leaders_today: number
+    live_domino_signals: number
+    unpriced_opportunities: number
+    portfolio_echo_hits: number
+    same_sector_dominoes: number
+    structural_chains_count: number
+  }
+  active_movers_today: Array<{
+    symbol: string
+    sector: string
+    price: number
+    chg_1d_pct: number
+    owned: boolean
+  }>
+  live_dominoes: LeadLagEchoEdge[]
+  structural_chains: LeadLagEchoEdge[]
+  stock_catalog: Array<{
+    symbol: string
+    name: string
+    sector: string
+    owned: boolean
+    price: number
+    chg_1d_pct: number
+  }>
 }

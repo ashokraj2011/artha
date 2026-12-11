@@ -25,6 +25,7 @@ import {
 import {
   addWatchlistItem,
   deleteWatchlistItem,
+  fetchAlerts,
   fetchCfaPortfolioRisk,
   fetchDarkHorsesJob,
   fetchLatestDarkHorses,
@@ -123,6 +124,7 @@ export default function App() {
   // Watchlist & Active Swing Tracker state
   const [watchlistData, setWatchlistData] = useState<WatchlistData | null>(null)
   const [loadingWatchlist, setLoadingWatchlist] = useState(false)
+  const [liveAlertsCount, setLiveAlertsCount] = useState<number>(0)
 
   // AI Predictor state (NIFTY 100 / 200)
   const [mlJob, setMlJob] = useState<MlPredictionJob | null>(null)
@@ -707,6 +709,9 @@ export default function App() {
     loadZerodhaStatus()
     loadSectors(false)
     loadWatchlist()
+    fetchAlerts()
+      .then((res) => setLiveAlertsCount(res.counts.total_triggered))
+      .catch(() => {})
     loadPortfolio()
 
     // Handle redirect back from official Zerodha Kite OAuth callback
@@ -852,7 +857,7 @@ export default function App() {
                 ['sectors', 'Sector Rotation', Compass, 'border-teal-500/35 bg-teal-500/20 text-teal-200'],
                 [
                   'watchlist',
-                  `Watchlist (${watchlistData?.items.length ?? 0})`,
+                  `Watchlist & Alerts${liveAlertsCount > 0 ? ` (${liveAlertsCount})` : ` (${watchlistData?.items.length ?? 0})`}`,
                   BookmarkCheck,
                   'border-amber-500/35 bg-amber-500/20 text-amber-200',
                 ],
@@ -1031,6 +1036,7 @@ export default function App() {
             onDeleteItem={handleDeleteWatchlist}
             onQuickAdd={(sym) => setSelectedSymbol(sym)}
             onSelectStock={(sym) => setSelectedSymbol(sym)}
+            onAlertsCountChange={setLiveAlertsCount}
           />
         )}
 

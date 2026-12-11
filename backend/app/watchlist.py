@@ -23,6 +23,19 @@ def _save_raw(items: list[dict[str, Any]]) -> None:
     save_portfolio_state(STATE_KEY, items)
 
 
+def _infer_list_name(item: dict[str, Any]) -> str:
+    if item.get("list_name"):
+        return str(item["list_name"])
+    sym = str(item.get("symbol", "")).upper()
+    if sym in {"ROLEXRINGS", "HAPPYFORGE", "AEROFLEX", "RACLGEAR", "HARSHA", "MTARTECH", "TDPOWERSYS"}:
+        return "Precision Niche"
+    if sym in {"TIPSMUSIC", "BLUEJET", "SJS", "GARFIBRES", "SENORES"}:
+        return "Young Compounders"
+    if item.get("status") == "active":
+        return "Core Active"
+    return "Breakout Radar"
+
+
 def list_watchlist_live() -> dict[str, Any]:
     """Return all watchlist & active/closed swing trades enriched with live prices & trigger alerts."""
     items = _load_raw()
@@ -123,6 +136,7 @@ def list_watchlist_live() -> dict[str, Any]:
         enriched.append(
             {
                 **it,
+                "list_name": _infer_list_name(it),
                 "live_price": live_p,
                 "change_1d_pct": chg_1d,
                 "pnl": pnl,
@@ -168,9 +182,11 @@ def add_watchlist_item(
     status: str = "watching",
     setup_type: str = "",
     notes: str = "",
+    list_name: str = "",
 ) -> dict[str, Any]:
     items = _load_raw()
     clean_sym = symbol.strip().upper()
+    resolved_list = list_name.strip() or _infer_list_name({"symbol": clean_sym, "status": status})
     # Update existing open item for same symbol if already watching/active
     for it in items:
         if it["symbol"].upper() == clean_sym and it.get("status") != "closed":
@@ -183,6 +199,7 @@ def add_watchlist_item(
                     "status": status,
                     "setup_type": setup_type or it.get("setup_type", ""),
                     "notes": notes if notes != "" else it.get("notes", ""),
+                    "list_name": resolved_list,
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 }
             )
@@ -199,6 +216,7 @@ def add_watchlist_item(
         "status": status if status in ("watching", "active", "closed") else "watching",
         "setup_type": setup_type,
         "notes": notes,
+        "list_name": resolved_list,
         "exit_price": None,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -217,6 +235,7 @@ def update_watchlist_item(
     qty: Optional[int] = None,
     exit_price: Optional[float] = None,
     notes: Optional[str] = None,
+    list_name: Optional[str] = None,
 ) -> Optional[dict[str, Any]]:
     items = _load_raw()
     for it in items:
@@ -235,6 +254,8 @@ def update_watchlist_item(
                 it["exit_price"] = round(exit_price, 2)
             if notes is not None:
                 it["notes"] = notes
+            if list_name is not None and list_name.strip():
+                it["list_name"] = list_name.strip()
             it["updated_at"] = datetime.now(timezone.utc).isoformat()
             _save_raw(items)
             return it

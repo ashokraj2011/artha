@@ -23,6 +23,24 @@ logger = logging.getLogger(__name__)
 
 DARK_HORSES_STATE_KEY = "dark_horses_report_v1"
 
+# Curated high-moat "Catch Them Young" niche small/mid-cap compounders
+# (included even when below NIFTY 500 market-cap cutoff so Dark Horses & Omni-ML always track them)
+YOUNG_NICHE_RADAR: list[dict[str, str]] = [
+    {"symbol": "TIPSMUSIC", "yf_symbol": "TIPSMUSIC.NS", "name": "Tips Music Ltd", "industry": "Music IP & Digital Royalties", "sector": "Communication Services"},
+    {"symbol": "BLUEJET", "yf_symbol": "BLUEJET.NS", "name": "Blue Jet Healthcare Ltd", "industry": "Contrast Media & Specialty Pharma", "sector": "Healthcare"},
+    {"symbol": "SJS", "yf_symbol": "SJS.NS", "name": "SJS Enterprises Ltd", "industry": "Auto & Appliance Aesthetics / HMI", "sector": "Consumer Cyclical"},
+    {"symbol": "GARFIBRES", "yf_symbol": "GARFIBRES.NS", "name": "Garware Technical Fibres Ltd", "industry": "Aquaculture & Technical Textiles", "sector": "Consumer Cyclical"},
+    {"symbol": "TDPOWERSYS", "yf_symbol": "TDPOWERSYS.NS", "name": "TD Power Systems Ltd", "industry": "AC Generators & Data Center Power", "sector": "Industrials"},
+    {"symbol": "SENORES", "yf_symbol": "SENORES.NS", "name": "Senores Pharmaceuticals Ltd", "industry": "Specialty Pharma & CDMO", "sector": "Healthcare"},
+    {"symbol": "KRN", "yf_symbol": "KRN.NS", "name": "KRN Heat Exchanger & Refrigeration", "industry": "HVAC & Data Center Heat Exchangers", "sector": "Industrials"},
+    {"symbol": "UNIMECH", "yf_symbol": "UNIMECH.NS", "name": "Unimech Aerospace & Manufacturing", "industry": "Aero-Engine Precision Tooling", "sector": "Industrials"},
+    {"symbol": "ROLEXRINGS", "yf_symbol": "ROLEXRINGS.NS", "name": "Rolex Rings Ltd", "industry": "Precision Bearing Rings & Drivetrain", "sector": "Consumer Cyclical"},
+    {"symbol": "HAPPYFORGE", "yf_symbol": "HAPPYFORGE.NS", "name": "Happy Forgings Ltd", "industry": "Heavy Precision Machined Forgings", "sector": "Industrials"},
+    {"symbol": "AEROFLEX", "yf_symbol": "AEROFLEX.NS", "name": "Aeroflex Industries Ltd", "industry": "Precision Metallic Hoses & AI Liquid Cooling", "sector": "Industrials"},
+    {"symbol": "RACLGEAR", "yf_symbol": "RACLGEAR.NS", "name": "RACL Geartech Ltd", "industry": "CNC Precision Gears (BMW/KTM/Kubota)", "sector": "Consumer Cyclical"},
+    {"symbol": "HARSHA", "yf_symbol": "HARSHA.NS", "name": "Harsha Engineers International Ltd", "industry": "Precision Bearing Cages (Global Leader)", "sector": "Industrials"},
+]
+
 
 class DarkHorsesManager:
     def __init__(self) -> None:
@@ -64,10 +82,21 @@ class DarkHorsesManager:
     def _run(self, job_id: str) -> None:
         t0 = time.time()
         try:
-            # 1. Build non-NIFTY-50 universe from NIFTY 500 (~450 emerging & mid-cap stocks)
+            # 1. Build non-NIFTY-50 universe from NIFTY 500 (~450 emerging & mid-cap stocks) + Young Niche Radar
             n50 = {s["symbol"].upper() for s in get_universe_stocks("nifty50")}
             n500 = get_universe_stocks("nifty500")
             candidates_meta = [s for s in n500 if s["symbol"].upper() not in n50]
+            seen_syms = {s["symbol"].upper() for s in candidates_meta}
+            for yr in YOUNG_NICHE_RADAR:
+                if yr["symbol"].upper() not in seen_syms and yr["symbol"].upper() not in n50:
+                    candidates_meta.append({
+                        "symbol": yr["symbol"],
+                        "yf_symbol": yr["yf_symbol"],
+                        "company_name": yr["name"],
+                        "industry": yr["industry"],
+                        "index_tier": "Young Niche",
+                    })
+                    seen_syms.add(yr["symbol"].upper())
             total_universe = len(candidates_meta)
 
             pulse = get_market_pulse()
