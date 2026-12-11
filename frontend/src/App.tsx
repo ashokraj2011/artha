@@ -45,6 +45,7 @@ import {
   fetchSectorRotation,
   fetchSellPlan,
   fetchSmartMoneyJob,
+  fetchSyncAllJob,
   fetchTimeSeriesOverview,
   fetchWatchlist,
   importPortfolioHoldings,
@@ -54,6 +55,7 @@ import {
   startPortfolioAnalysis,
   startScan,
   startSmartMoneyAnalysis,
+  startSyncAll,
   updateWatchlistItem,
 } from './api'
 import { MarketPulseBar } from './components/MarketPulseBar'
@@ -93,6 +95,7 @@ import type {
   SellPlanData,
   SmartMoneyJob,
   SmartMoneyVennData,
+  SyncAllJob,
   TimeSeriesOverviewData,
   UniverseId,
   WatchlistData,
@@ -144,6 +147,8 @@ export default function App() {
   const [loadingTsOverview, setLoadingTsOverview] = useState<boolean>(false)
   const [omniMl, setOmniMl] = useState<OmniMlData | null>(null)
   const [loadingOmniMl, setLoadingOmniMl] = useState<boolean>(false)
+  const [isSyncingAll, setIsSyncingAll] = useState<boolean>(false)
+  const [syncAllJob, setSyncAllJob] = useState<SyncAllJob | null>(null)
 
   // Smart Money, Orders Won & Venn-ML state
   const [smartMoneyData, setSmartMoneyData] = useState<SmartMoneyVennData | null>(null)
@@ -188,6 +193,14 @@ export default function App() {
   const mlPollRef = useRef<number | null>(null)
   const smPollRef = useRef<number | null>(null)
   const dhPollRef = useRef<number | null>(null)
+  const syncPollRef = useRef<number | null>(null)
+
+  const stopSyncPolling = () => {
+    if (syncPollRef.current !== null) {
+      window.clearInterval(syncPollRef.current)
+      syncPollRef.current = null
+    }
+  }
 
   const stopScanPolling = () => {
     if (scanPollRef.current !== null) {
@@ -364,6 +377,59 @@ export default function App() {
       setLoadingOmniMl(false)
     }
   }, [])
+
+  const runSyncAll = useCallback(async () => {
+    stopSyncPolling()
+    setIsSyncingAll(true)
+    try {
+      const { job_id } = await startSyncAll()
+      const poll = async () => {
+        try {
+          const job = await fetchSyncAllJob(job_id)
+          setSyncAllJob(job)
+          if (job.status === 'completed') {
+            stopSyncPolling()
+            setIsSyncingAll(false)
+            // Reload all freshly cached live engines into UI state at once
+            loadPulse(false)
+            loadSectors(false)
+            loadBuzz(false)
+            loadTsOverview(false)
+            loadQuantLab(false)
+            loadNifty100Quant(false)
+            loadCfaRisk(false)
+            loadSellPlan(false)
+            loadMasterRank()
+            loadOmniMl(false)
+            loadWatchlist()
+            window.setTimeout(() => setSyncAllJob(null), 6000)
+          } else if (job.status === 'failed') {
+            stopSyncPolling()
+            setIsSyncingAll(false)
+          }
+        } catch {
+          stopSyncPolling()
+          setIsSyncingAll(false)
+        }
+      }
+      await poll()
+      syncPollRef.current = window.setInterval(poll, 1000)
+    } catch {
+      setIsSyncingAll(false)
+    }
+  }, [
+    loadPulse,
+    loadSectors,
+    loadBuzz,
+    loadTsOverview,
+    loadQuantLab,
+    loadNifty100Quant,
+    loadCfaRisk,
+    loadSellPlan,
+    loadMasterRank,
+    loadOmniMl,
+    loadWatchlist,
+  ])
 
   const runSmartMoneyEngine = useCallback(async (forceRefresh = false) => {
     stopSmPolling()
@@ -672,6 +738,7 @@ export default function App() {
       stopMlPolling()
       stopSmPolling()
       stopDhPolling()
+      stopSyncPolling()
     }
   }, [loadPulse, loadSectors, loadWatchlist, loadPortfolio])
 
@@ -740,6 +807,9 @@ export default function App() {
         onRefreshPulse={() => loadPulse(true)}
         refreshingPulse={refreshingPulse}
         onQuickLookup={(sym) => setSelectedSymbol(sym)}
+        onSyncAll={runSyncAll}
+        isSyncingAll={isSyncingAll}
+        syncAllJob={syncAllJob}
       />
 
       {/* Unified One-Page View Switcher */}

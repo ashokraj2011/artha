@@ -26,13 +26,18 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import numpy as np
+import pandas as pd
 import qtmath as qm
+import yfinance as yf
+from scipy import stats as scipy_stats
 
 from .cache import DB_PATH, _db_lock, get_cached_fundamental, get_portfolio_state, save_portfolio_state
 from .portfolio import get_holding_map, get_portfolio_snapshot
 from .predictor import FEATURE_COLS, SLIPPAGE_PCT, get_latest_ml_prediction, score_custom_symbols_with_ml
+from .scanner import _extract_symbol_df, get_market_pulse
 from .sectors import get_sector_rotation
 from .sentiment import get_market_buzz
+from .technical import analyze_technical
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +222,78 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
     extra_syms = sorted((set(dh_map.keys()) | set(pf_map.keys())) - set(ml_map.keys()))
     extra_ml_scores = score_custom_symbols_with_ml(extra_syms) if extra_syms else {}
 
+    # Batch-download FRESH live 1Y candles for ALL portfolio equities + extra Dark Horses
+    # so EVERY portfolio holding (e.g. DIXON, APLAPOLLO, HBLENGINE) reflects TODAY's live candle & qtmath metrics!
+    live_candle_syms = sorted(set(pf_map.keys()) | set(extra_syms))
+    live_tech_map: dict[str, dict[str, Any]] = {}
+    live_quant_map: dict[str, dict[str, Any]] = {}
+    live_candle_as_of: Optional[str] = None
+    if live_candle_syms:
+        pulse_now = get_market_pulse(force_refresh=False)
+        bench_ret = {
+            "ret_1m": pulse_now.get("nifty_1m_pct", 0.0) or 0.0,
+            "ret_3m": pulse_now.get("nifty_3m_pct", 0.0) or 0.0,
+        }
+        rf_daily = 0.07 / 252.0
+        chunk_size = 50
+        for start in range(0, len(live_candle_syms), chunk_size):
+            chunk = live_candle_syms[start : start + chunk_size]
+            yf_syms = [f"{s}.NS" for s in chunk]
+            try:
+                batch = yf.download(
+                    tickers=yf_syms if len(yf_syms) > 1 else yf_syms[0],
+                    period="1y",
+                    group_by="ticker",
+                    auto_adjust=True,
+                    threads=True,
+                    progress=False,
+                )
+            except Exception as exc:
+                logger.warning("Omni-ML live candle batch error: %s", exc)
+                continue
+
+            for sym, yfs in zip(chunk, yf_syms):
+                sub = _extract_symbol_df(batch, yfs, single_ticker=(len(yf_syms) == 1))
+                if sub is None or len(sub) < 60:
+                    continue
+                if live_candle_as_of is None and hasattr(sub.index[-1], "strftime"):
+                    live_candle_as_of = sub.index[-1].strftime("%Y-%m-%d")
+                tech_live = analyze_technical(sub, benchmark_returns=bench_ret, min_swing_pct=5.0)
+                if tech_live:
+                    live_tech_map[sym] = tech_live
+
+                # Fast live qtmath (PSR, GARCH Vol Regime, AC1 Serial Regime, Vol Drag, Slippage)
+                try:
+                    c = pd.to_numeric(sub["Close"], errors="coerce").dropna()
+                    c = c[c > 0]
+                    if len(c) >= 80:
+                        lr = np.diff(np.log(c.to_numpy(dtype=float)))
+                        n_lr = len(lr)
+                        sd_d = float(np.std(lr, ddof=1))
+                        ann_v = sd_d * math.sqrt(252.0)
+                        ex = lr - rf_daily
+                        sr_d = float(np.mean(ex)) / max(float(np.std(ex, ddof=1)), 1e-6)
+                        sk = float(scipy_stats.skew(lr))
+                        kt = float(scipy_stats.kurtosis(lr, fisher=False))
+                        psr_v = float(qm.research.probabilistic_sharpe_ratio(sr_d, 0.0, n_lr, skew=sk, kurtosis=kt)) * 100.0
+                        ac1_v = float(qm.time_series.autocorrelation(lr, lag=1))
+                        ts_r = "Trending" if ac1_v >= 0.045 else ("Mean-Reverting" if ac1_v <= -0.045 else "Balanced")
+                        gv = qm.time_series.garch_variance_path(lr, omega=1e-6, alpha=0.07, beta=0.90)
+                        g_vol = math.sqrt(max(float(gv[-1]), 1e-10) * 252.0)
+                        vr = "Vol Squeeze" if (g_vol / max(ann_v, 1e-4)) <= 0.88 else ("Vol Expanding" if (g_vol / max(ann_v, 1e-4)) >= 1.12 else "Normal Vol")
+                        vd = float(qm.stochastic.volatility_drag(ann_v)) * 100.0
+                        t_cr = float((tech_live or {}).get("avg_turnover_cr") or 10.0)
+                        sl5 = float(qm.microstructure.sqrt_impact(sd_d, 500_000.0, max(t_cr * 1e7, 1e6), y=0.8)) * 10000.0
+                        live_quant_map[sym] = {
+                            "psr_pct": round(psr_v, 1),
+                            "ts_regime": ts_r,
+                            "vol_regime": vr,
+                            "vol_drag_pct": round(vd, 2),
+                            "slip_5l_bps": round(sl5, 1),
+                        }
+                except Exception:
+                    pass
+
     # Time-Series Overview (Sectors + Cap Segments)
     ts_ov = get_portfolio_state("timeseries_overview_v1") or {}
     ts_sector_map: dict[str, dict[str, Any]] = {}
@@ -240,7 +317,8 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     for sym in all_syms:
         m = ml_map.get(sym)
-        q = q_map.get(sym)
+        q = live_quant_map.get(sym) or q_map.get(sym)
+        lt = live_tech_map.get(sym)
         dh = dh_map.get(sym)
         pf = pf_map.get(sym)
         sm = sm_map.get(sym)
@@ -249,9 +327,10 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         fund_cached = get_cached_fundamental(sym, ttl_seconds=86400 * 30) or {}
         bz = buzz_map.get(sym)
 
-        # Basic metadata & live price
+        # Basic metadata & live price (PREFER fresh today's candle lt over stale snapshots!)
         price = float(
-            (m or {}).get("price")
+            (lt or {}).get("price")
+            or (m or {}).get("price")
             or (q or {}).get("price")
             or (dh or {}).get("price")
             or (pf or {}).get("live_price")
@@ -284,7 +363,8 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         )
         is_owned = (sym in holding_map) or (pf is not None)
         rsi14 = float(
-            (m or {}).get("rsi14")
+            (lt or {}).get("rsi14")
+            or (m or {}).get("rsi14")
             or (dh or {}).get("rsi14")
             or (ex_ml or {}).get("rsi14")
             or (pf or {}).get("rsi14")
@@ -293,7 +373,8 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         rr = max(
             0.6,
             float(
-                (m or {}).get("risk_reward")
+                (lt or {}).get("risk_reward")
+                or (m or {}).get("risk_reward")
                 or (dh or {}).get("risk_reward")
                 or (q or {}).get("risk_reward")
                 or (pf or {}).get("risk_reward")
@@ -301,37 +382,46 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             ),
         )
         expected_swing_pct = float(
-            (m or {}).get("expected_swing_pct")
+            (lt or {}).get("expected_swing_pct")
+            or (m or {}).get("expected_swing_pct")
             or (dh or {}).get("expected_swing_pct")
             or (q or {}).get("expected_swing_pct")
             or (pf or {}).get("expected_swing_pct")
             or 6.0
         )
         stop_loss_pct = float(
-            (m or {}).get("stop_loss_pct")
+            (lt or {}).get("stop_loss_pct")
+            or (m or {}).get("stop_loss_pct")
             or (dh or {}).get("stop_loss_pct")
             or (pf or {}).get("stop_loss_pct")
             or 4.5
         )
         target_price = float(
-            (m or {}).get("chart_target_1")
+            (lt or {}).get("target_1")
+            or (m or {}).get("chart_target_1")
             or (dh or {}).get("target_1")
             or (pf or {}).get("target_1")
             or round(price * (1.0 + expected_swing_pct / 100.0), 2)
         )
         stop_loss = float(
-            (dh or {}).get("stop_loss")
+            (lt or {}).get("stop_loss")
+            or (dh or {}).get("stop_loss")
             or (pf or {}).get("stop_loss")
             or round(price * (1.0 - stop_loss_pct / 100.0), 2)
         )
         setup_type = (
-            (m or {}).get("setup_type")
+            (lt or {}).get("setup_type")
+            or (m or {}).get("setup_type")
             or (dh or {}).get("setup_type")
             or (q or {}).get("setup_type")
             or (pf or {}).get("setup_type")
             or "Neutral"
         )
-        change_1d = float((m or {}).get("change_1d_pct") or (q or {}).get("change_1d_pct") or (pf or {}).get("day_chg_pct") or 0.0)
+        change_1d = float(
+            (lt or {}).get("change_1d_pct")
+            if (lt and lt.get("change_1d_pct") is not None)
+            else ((m or {}).get("change_1d_pct") or (q or {}).get("change_1d_pct") or (pf or {}).get("day_chg_pct") or 0.0)
+        )
 
         # =====================================================================
         # LAYER 1 BASELINE: 50-FEATURE CAUSAL PRICE + QTMATH + TS + SECTOR ML
@@ -535,18 +625,20 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         elif sec_next_avg <= -2.5 and sec_next_win <= 25.0:
             d_ts -= 0.07
 
-        # Chart structure + Weekly trend alignment
-        weekly_ok = (
-            (q or {}).get("weekly_trend") == "Bullish"
-            or (dh or {}).get("weekly_trend") == "Bullish"
-            or (pf or {}).get("weekly_trend") == "Bullish"
+        # Chart structure + Weekly trend alignment (prefer today's live candle!)
+        weekly_trend_now = (
+            (lt or {}).get("weekly_trend")
+            or (q or {}).get("weekly_trend")
+            or (dh or {}).get("weekly_trend")
+            or (pf or {}).get("weekly_trend")
         )
+        weekly_ok = weekly_trend_now == "Bullish"
         if weekly_ok and setup_type in ("Breakout Base", "Support Pullback", "Momentum Trend"):
             d_ts += 0.10
             engines_agreeing += 1
-        elif setup_type == "Downtrend":
+        elif setup_type == "Downtrend" or weekly_trend_now == "Bearish":
             d_ts -= 0.28
-            key_signals.append("Chart Downtrend")
+            key_signals.append("Chart Downtrend" if setup_type == "Downtrend" else "Weekly Bearish")
 
         d_ts = max(-0.32, min(0.30, d_ts))
         if d_ts >= 0.08:
@@ -705,6 +797,8 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             "avoid_count": avoid_cnt,
             "wait_dip_count": wait_dip_cnt,
             "owned_count": owned_cnt,
+            "live_candles_synced": len(live_tech_map),
+            "live_candle_as_of": live_candle_as_of,
             "high_consensus_count": high_agree_cnt,
             "sectors": sorted({x["sector"] for x in public_items}),
         },

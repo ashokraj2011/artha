@@ -18,6 +18,7 @@ import type {
   SmartMoneyJob,
   SmartMoneyVennData,
   StockDetail,
+  SyncAllJob,
   TimeSeriesAnalysisData,
   TimeSeriesOverviewData,
   UniverseId,
@@ -319,5 +320,17 @@ export async function fetchTimeSeriesAnalysis(
 export async function fetchOmniMl(refresh = false): Promise<OmniMlData> {
   const res = await fetch(`${API_BASE}/omni-ml${refresh ? '?refresh=true' : ''}`)
   if (!res.ok) throw new Error('Failed to load Unified Omni-ML Meta-Predictor')
+  return res.json()
+}
+
+export async function startSyncAll(): Promise<{ job_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/sync-all`, { method: 'POST' })
+  if (!res.ok) throw new Error('Failed to start Sync All Live engines')
+  return res.json()
+}
+
+export async function fetchSyncAllJob(jobId: string): Promise<SyncAllJob> {
+  const res = await fetch(`${API_BASE}/sync-all/${encodeURIComponent(jobId)}`)
+  if (!res.ok) throw new Error('Failed to poll Sync All status')
   return res.json()
 }

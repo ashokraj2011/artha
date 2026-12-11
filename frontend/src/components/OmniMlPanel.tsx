@@ -118,6 +118,12 @@ export function OmniMlPanel({ data, loading, onRefresh, onSelectStock }: OmniMlP
                 <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-emerald-200">
                   All 7 Engines · Zero Look-Ahead 2-Layer Stack
                 </span>
+                {summary.live_candles_synced !== undefined && summary.live_candles_synced > 0 && (
+                  <span className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-sky-200">
+                    Live Candles Synced ({summary.live_candles_synced} stocks
+                    {summary.live_candle_as_of ? ` · ${summary.live_candle_as_of}` : ''})
+                  </span>
+                )}
               </div>
               <p className="mt-0.5 text-xs text-slate-400">
                 ONE unified win probability per stock fusing our 50-feature causal 3-model ensemble with qtmath Quant, Smart Money FII/MF flows, CFA forensics, Time-Series seasonality/HMM &amp; Anti-Hype Buzz.

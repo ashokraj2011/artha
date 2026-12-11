@@ -1718,8 +1718,23 @@ export interface OmniMlData {
     avoid_count?: number
     wait_dip_count?: number
     owned_count?: number
+    live_candles_synced?: number
+    live_candle_as_of?: string | null
     high_consensus_count: number
     sectors: string[]
   }
   items: OmniMlItem[]
+}
+
+export interface SyncAllJob {
+  job_id: string
+  status: 'running' | 'completed' | 'failed'
+  stage: string
+  message: string
+  percent: number
+  completed_steps: string[]
+  started_at: string
+  finished_at: string | null
+  elapsed_seconds: number
+  error: string | null
 }

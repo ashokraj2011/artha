@@ -24,6 +24,7 @@ from .sectors import get_sector_rotation
 from .sell_engine import compute_portfolio_sell_plan
 from .sentiment import get_market_buzz, save_x_bearer_token
 from .smart_money import smart_money_manager
+from .sync_all import sync_all_manager
 from .timeseries_lab import analyze_timeseries_target, compute_timeseries_overview, get_timeseries_catalog
 from .universe import list_universes
 from .watchlist import (
@@ -406,3 +407,16 @@ def omni_ml_unified(refresh: bool = Query(default=False)) -> dict:
         return compute_omni_ml_predictions(force_refresh=refresh)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Omni-ML Meta-Predictor error: {exc}")
+
+
+@app.post("/api/sync-all")
+def start_sync_all() -> dict:
+    return sync_all_manager.start_sync()
+
+
+@app.get("/api/sync-all/{job_id}")
+def sync_all_status(job_id: str) -> dict:
+    job = sync_all_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Sync-All job not found")
+    return job

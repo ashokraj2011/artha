@@ -1,14 +1,25 @@
-import { Activity, ShieldCheck, ShieldAlert, TrendingUp, RefreshCw, Radar } from 'lucide-react'
-import type { MarketPulse } from '../types'
+import { Activity, ShieldCheck, ShieldAlert, TrendingUp, RefreshCw, Radar, Zap } from 'lucide-react'
+import type { MarketPulse, SyncAllJob } from '../types'
 
 interface MarketPulseBarProps {
   pulse: MarketPulse | null
   onRefreshPulse: () => void
   refreshingPulse: boolean
   onQuickLookup: (symbol: string) => void
+  onSyncAll?: () => void
+  isSyncingAll?: boolean
+  syncAllJob?: SyncAllJob | null
 }
 
-export function MarketPulseBar({ pulse, onRefreshPulse, refreshingPulse, onQuickLookup }: MarketPulseBarProps) {
+export function MarketPulseBar({
+  pulse,
+  onRefreshPulse,
+  refreshingPulse,
+  onQuickLookup,
+  onSyncAll,
+  isSyncingAll,
+  syncAllJob,
+}: MarketPulseBarProps) {
   const regimeStyles =
     pulse?.regime === 'Bullish'
       ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
@@ -113,6 +124,27 @@ export function MarketPulseBar({ pulse, onRefreshPulse, refreshingPulse, onQuick
             </div>
           )}
 
+          {/* One-Click Sync All Live Engines */}
+          {onSyncAll && (
+            <button
+              onClick={onSyncAll}
+              disabled={isSyncingAll}
+              title="Refresh Market Pulse, Sectors, Buzz, Time-Series, Quant Lab, CFA Risk, Sell Plan, Master Rank & Live Portfolio Candles in Omni-ML"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                isSyncingAll
+                  ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                  : 'border-emerald-500/40 bg-gradient-to-r from-emerald-500/20 to-teal-500/20 text-emerald-200 hover:border-emerald-400 hover:brightness-110'
+              } disabled:cursor-wait`}
+            >
+              {isSyncingAll ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-300" />
+              ) : (
+                <Zap className="h-3.5 w-3.5 text-emerald-300" />
+              )}
+              <span>{isSyncingAll ? `Syncing ${syncAllJob?.percent ?? 5}%` : 'Sync All Live'}</span>
+            </button>
+          )}
+
           {/* Direct NSE Symbol Lookup */}
           <form onSubmit={handleQuickSubmit} className="hidden lg:flex items-center">
             <input
@@ -130,6 +162,26 @@ export function MarketPulseBar({ pulse, onRefreshPulse, refreshingPulse, onQuick
           </form>
         </div>
       </div>
+
+      {/* Live Sync-All Progress Bar */}
+      {(isSyncingAll || (syncAllJob && syncAllJob.status === 'completed' && syncAllJob.elapsed_seconds > 0)) && (
+        <div className="border-t border-emerald-500/20 bg-emerald-950/25 px-4 py-1.5">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-medium text-emerald-200">
+              {syncAllJob?.message || 'Syncing all live market & portfolio engines...'}
+            </span>
+            <div className="flex items-center gap-2 font-mono-num">
+              <div className="h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-300 transition-all duration-300"
+                  style={{ width: `${syncAllJob?.percent ?? 10}%` }}
+                />
+              </div>
+              <span className="font-bold text-emerald-300">{syncAllJob?.percent ?? 10}%</span>
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   )
 }
