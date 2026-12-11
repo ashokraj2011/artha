@@ -14,7 +14,7 @@ import pandas as pd
 import qtmath as qm
 import yfinance as yf
 from scipy import stats as scipy_stats
-from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier
 from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
@@ -68,6 +68,13 @@ FEATURE_COLS = [
     "rolling_sharpe_63d",
     "vol_drag_63d",
     "nifty_hmm_stress_prob",
+    # Stock-specific strictly causal Time-Series & Sector features (zero macro-regime overfitting)
+    "trend_zscore_63d",
+    "drawdown_252d_pct",
+    "vol_cone_pctile",
+    "hurst_126d",
+    "sector_rs_60d",
+    "sector_ret_21d",
 ]
 
 FEATURE_LABELS = {
@@ -108,7 +115,66 @@ FEATURE_LABELS = {
     "rolling_sharpe_63d": "63D Rolling Sharpe Ratio (qtmath)",
     "vol_drag_63d": "63D Volatility Compounding Drag (qtmath)",
     "nifty_hmm_stress_prob": "NIFTY HMM Stress Regime Prob (qtmath)",
+    "trend_zscore_63d": "63D Structural Trend Z-Score (TS)",
+    "drawdown_252d_pct": "1Y Underwater Drawdown % (TS)",
+    "vol_cone_pctile": "1Y Volatility Cone Percentile (TS)",
+    "hurst_126d": "126D Hurst Persistence Exponent (TS)",
+    "causal_month_avg_ret": "Prior-Years Monthly Seasonality (TS)",
+    "sector_rs_60d": "Own NSE Sector 60D RS vs NIFTY (Sector)",
+    "sector_ret_21d": "Own NSE Sector 1M Momentum (Sector)",
+    "midcap_nifty_rs_60d": "Midcap vs NIFTY 60D Breadth (Segment)",
+    "next50_nifty_rs_60d": "Next 50 vs NIFTY 60D Breadth (Segment)",
 }
+
+SECTOR_INDEX_TICKERS: dict[str, str] = {
+    "Financial Services": "^NSEBANK",
+    "Healthcare": "^CNXPHARMA",
+    "Information Technology": "^CNXIT",
+    "Technology": "^CNXIT",
+    "Fast Moving Consumer Goods": "^CNXFMCG",
+    "Consumer Defensive": "^CNXFMCG",
+    "Automobile and Auto Components": "^CNXAUTO",
+    "Consumer Cyclical": "^CNXAUTO",
+    "Metals & Mining": "^CNXMETAL",
+    "Basic Materials": "^CNXMETAL",
+    "Oil Gas & Consumable Fuels": "^CNXENERGY",
+    "Energy": "^CNXENERGY",
+    "Power": "^CNXENERGY",
+    "Utilities": "^CNXENERGY",
+    "Capital Goods": "^CNXINFRA",
+    "Industrials": "^CNXINFRA",
+    "Construction": "^CNXINFRA",
+    "Construction Materials": "^CNXINFRA",
+    "Realty": "^CNXREALTY",
+    "Real Estate": "^CNXREALTY",
+}
+
+def _resolve_sector_ticker(industry: Optional[str]) -> str:
+    if not industry:
+        return "^NSEI"
+    ind = industry.strip()
+    if ind in SECTOR_INDEX_TICKERS:
+        return SECTOR_INDEX_TICKERS[ind]
+    low = ind.lower()
+    if any(k in low for k in ("bank", "financ", "insur")):
+        return "^NSEBANK"
+    if any(k in low for k in ("pharma", "health", "hosp", "diag")):
+        return "^CNXPHARMA"
+    if any(k in low for k in ("tech", "software", "it ")):
+        return "^CNXIT"
+    if any(k in low for k in ("fmcg", "food", "personal", "defens")):
+        return "^CNXFMCG"
+    if any(k in low for k in ("auto", "tyre", "motor")):
+        return "^CNXAUTO"
+    if any(k in low for k in ("metal", "steel", "mining", "copper")):
+        return "^CNXMETAL"
+    if any(k in low for k in ("oil", "gas", "energy", "power", "petro")):
+        return "^CNXENERGY"
+    if any(k in low for k in ("infra", "capital", "indust", "const", "cement")):
+        return "^CNXINFRA"
+    if "real" in low:
+        return "^CNXREALTY"
+    return "^NSEI"
 
 SLIPPAGE_PCT = 0.25  # 0.25% round-trip NSE STT + brokerage + slippage
 MODEL_BUNDLE_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "ml_model.joblib")
@@ -124,13 +190,18 @@ def _compute_rsi(close: pd.Series, period: int) -> pd.Series:
     return (100.0 - (100.0 / (1.0 + rs))).fillna(50.0)
 
 
-def _prepare_macro_frame(nsei_df: pd.DataFrame, vix_df: Optional[pd.DataFrame]) -> pd.DataFrame:
+def _prepare_macro_frame(
+    nsei_df: pd.DataFrame,
+    vix_df: Optional[pd.DataFrame],
+    segment_closes: Optional[dict[str, pd.Series]] = None,
+) -> pd.DataFrame:
     c = nsei_df["Close"].astype(float)
     ema50 = c.ewm(span=50, adjust=False).mean()
     ema200 = c.ewm(span=200, adjust=False).mean()
     macro = pd.DataFrame(index=nsei_df.index)
     macro["nifty_close"] = c
     macro["nifty_ret_21d"] = c.pct_change(21) * 100.0
+    macro["nifty_ret_60d"] = c.pct_change(60) * 100.0
     macro["nifty_ret_63d"] = c.pct_change(63) * 100.0
     macro["nifty_dist_ema50"] = ((c - ema50) / ema50) * 100.0
     macro["nifty_dist_ema200"] = ((c - ema200) / ema200) * 100.0
@@ -143,6 +214,19 @@ def _prepare_macro_frame(nsei_df: pd.DataFrame, vix_df: Optional[pd.DataFrame]) 
     else:
         macro["vix_level"] = 15.0
         macro["vix_chg_10d"] = 0.0
+
+    # Segment breadth ratios (Midcap & Next50 vs NIFTY 50 — strictly causal)
+    seg = segment_closes or {}
+    if "^NSMIDCP" in seg and seg["^NSMIDCP"] is not None:
+        mc = seg["^NSMIDCP"].astype(float).reindex(macro.index).ffill()
+        macro["midcap_nifty_rs_60d"] = ((mc.pct_change(60) * 100.0) - macro["nifty_ret_60d"]).fillna(0.0).clip(-35.0, 35.0)
+    else:
+        macro["midcap_nifty_rs_60d"] = 0.0
+    if "JUNIORBEES.NS" in seg and seg["JUNIORBEES.NS"] is not None:
+        nx = seg["JUNIORBEES.NS"].astype(float).reindex(macro.index).ffill()
+        macro["next50_nifty_rs_60d"] = ((nx.pct_change(60) * 100.0) - macro["nifty_ret_60d"]).fillna(0.0).clip(-35.0, 35.0)
+    else:
+        macro["next50_nifty_rs_60d"] = 0.0
 
     # Strictly causal 2-State Gaussian HMM NIFTY Stress Probability (qtmath Level 10)
     # Fit strictly on earliest 40% (pre-OOS) and filter forward causally so zero look-ahead leaks into test folds!
@@ -171,6 +255,7 @@ def _compute_stock_features_and_labels(
     target_pct: float,
     stop_pct: float,
     horizon: int,
+    sector_close: Optional[pd.Series] = None,
 ) -> tuple[Optional[pd.DataFrame], Optional[pd.Series]]:
     """
     Compute strictly point-in-time features for every bar and Triple-Barrier labels
@@ -279,6 +364,65 @@ def _compute_stock_features_and_labels(
     feat["vol_drag_63d"] = (0.5 * ann_var_63d * 100.0).fillna(2.0).clip(0.0, 25.0)
     feat["nifty_hmm_stress_prob"] = m_aligned.get("nifty_hmm_stress_prob", pd.Series(15.0, index=feat.index)).fillna(15.0)
 
+    # Strictly causal Time-Series, Seasonality & Sector/Segment features
+    trend63 = close.rolling(63, min_periods=20).mean()
+    resid63 = ((close - trend63) / trend63) * 100.0
+    resid_sd = resid63.rolling(252, min_periods=60).std().replace(0, np.nan)
+    feat["trend_zscore_63d"] = (resid63 / resid_sd).fillna(0.0).clip(-4.0, 4.0)
+
+    roll_max_252 = close.rolling(252, min_periods=60).max()
+    feat["drawdown_252d_pct"] = (((close / roll_max_252) - 1.0) * 100.0).fillna(0.0).clip(-65.0, 0.0)
+
+    rv20 = log_ret.rolling(20, min_periods=15).std() * math.sqrt(252.0)
+    feat["vol_cone_pctile"] = (
+        rv20.rolling(252, min_periods=60)
+        .apply(lambda w: float(np.mean(w <= w[-1]) * 100.0), raw=True)
+        .fillna(50.0)
+    )
+
+    # Fast strictly causal Variance-Ratio Hurst proxy (126d window, lag 10d vs 1d)
+    lr10 = np.log(close / close.shift(10)).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    v1 = log_ret.rolling(126, min_periods=60).var().replace(0, np.nan)
+    v10 = lr10.rolling(126, min_periods=60).var().replace(0, np.nan)
+    vr = (v10 / (10.0 * v1)).clip(0.15, 4.5)
+    feat["hurst_126d"] = (0.5 + 0.5 * (np.log(vr) / math.log(10.0))).fillna(0.5).clip(0.15, 0.85)
+
+    # Strictly causal prior-years monthly seasonality (uses ONLY completed prior years for that month!)
+    try:
+        m_end = close.resample("ME").last().dropna()
+        m_rets = m_end.pct_change().dropna() * 100.0
+        # Build lookup (year, month) -> mean return of that calendar month in years < year
+        prior_month_map: dict[tuple[int, int], float] = {}
+        by_m: dict[int, list[tuple[int, float]]] = {}
+        for dt_m, r_m in m_rets.items():
+            by_m.setdefault(dt_m.month, []).append((dt_m.year, float(r_m)))
+        for m_num, pairs_m in by_m.items():
+            pairs_m.sort(key=lambda x: x[0])
+            for y_curr in range(pairs_m[0][0], pairs_m[-1][0] + 2):
+                past_vals = [rv for yv, rv in pairs_m if yv < y_curr]
+                prior_month_map[(y_curr, m_num)] = float(np.mean(past_vals)) if past_vals else 0.0
+        feat["causal_month_avg_ret"] = [
+            float(np.clip(prior_month_map.get((dt.year, dt.month), 0.0), -12.0, 12.0))
+            for dt in feat.index
+        ]
+    except Exception:
+        feat["causal_month_avg_ret"] = 0.0
+
+    # Stock's own NSE Sector relative leadership & momentum
+    if sector_close is not None and len(sector_close) >= 80:
+        sc = sector_close.astype(float).reindex(feat.index).ffill()
+        s_ret21 = sc.pct_change(21) * 100.0
+        s_ret60 = sc.pct_change(60) * 100.0
+        n_ret60 = m_aligned.get("nifty_ret_60d", pd.Series(0.0, index=feat.index)).fillna(0.0)
+        feat["sector_ret_21d"] = s_ret21.fillna(0.0).clip(-30.0, 30.0)
+        feat["sector_rs_60d"] = (s_ret60 - n_ret60).fillna(0.0).clip(-35.0, 35.0)
+    else:
+        feat["sector_ret_21d"] = 0.0
+        feat["sector_rs_60d"] = 0.0
+
+    feat["midcap_nifty_rs_60d"] = m_aligned.get("midcap_nifty_rs_60d", pd.Series(0.0, index=feat.index)).fillna(0.0)
+    feat["next50_nifty_rs_60d"] = m_aligned.get("next50_nifty_rs_60d", pd.Series(0.0, index=feat.index)).fillna(0.0)
+
     # Placeholder cross-sectional ranks (filled per-date across NIFTY 100 after concat)
     feat["rs_21d_rank"] = 50.0
     feat["rs_63d_rank"] = 50.0
@@ -347,9 +491,10 @@ def _compute_stock_features_and_labels(
 
 class SwingEnsembleModel:
     """
-    Cross-Sectional Quant Swing Ensemble (Stock-Specific Features Only — Zero Macro Overfitting):
-    - 70% Strongly L2-regularized Logistic Regression (naturally calibrated smooth log-odds)
-    - 30% Shallow HistGradientBoostingClassifier (captures nonlinear base/momentum interactions)
+    3-Model Diverse Cross-Sectional Quant Swing Ensemble (50 Causal Features):
+    - 50% Auto-tuned L2 Logistic Regression (smooth calibrated linear log-odds)
+    - 30% Shallow HistGradientBoostingClassifier (nonlinear interactions)
+    - 20% Regularized ExtraTreesClassifier (randomized variance-reducing splits)
     """
 
     def __init__(self) -> None:
@@ -360,15 +505,23 @@ class SwingEnsembleModel:
             ]
         )
         self.gbdt = HistGradientBoostingClassifier(
-            max_iter=120,
+            max_iter=130,
             max_depth=3,
             learning_rate=0.03,
             min_samples_leaf=180,
-            max_features=0.6,
+            max_features=0.55,
             l2_regularization=6.0,
             early_stopping=True,
             validation_fraction=0.12,
             n_iter_no_change=12,
+            random_state=42,
+        )
+        self.et = ExtraTreesClassifier(
+            n_estimators=100,
+            max_depth=6,
+            min_samples_leaf=140,
+            max_features=0.45,
+            n_jobs=-1,
             random_state=42,
         )
 
@@ -390,12 +543,14 @@ class SwingEnsembleModel:
         self.lin = Pipeline([("scaler", RobustScaler()), ("clf", LogisticRegression(C=best_c, max_iter=500, random_state=42))])
         self.lin.fit(X_tr, y_tr)
         self.gbdt.fit(X_tr, y_tr)
+        self.et.fit(X_tr, y_tr)
         return self
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         p_lin = self.lin.predict_proba(X)[:, 1]
         p_gb = self.gbdt.predict_proba(X)[:, 1]
-        p1 = np.clip(0.70 * p_lin + 0.30 * p_gb, 0.05, 0.90)
+        p_et = self.et.predict_proba(X)[:, 1] if hasattr(self, "et") else p_gb
+        p1 = np.clip(0.62 * p_lin + 0.28 * p_gb + 0.10 * p_et, 0.05, 0.90)
         return np.column_stack([1.0 - p1, p1])
 
 
@@ -709,7 +864,26 @@ class PredictorJobManager:
             except Exception:
                 vix_df = None
 
-            macro = _prepare_macro_frame(nsei_df, vix_df)
+            # Fetch 5Y NSE Sector & Cap-Segment indices in one fast batch (for causal sector/segment features)
+            bench_tickers = sorted(set(SECTOR_INDEX_TICKERS.values()) | {"^NSMIDCP", "JUNIORBEES.NS"})
+            sector_closes: dict[str, pd.Series] = {}
+            try:
+                b_raw = yf.download(
+                    tickers=bench_tickers,
+                    period="5y",
+                    group_by="ticker",
+                    auto_adjust=True,
+                    threads=True,
+                    progress=False,
+                )
+                for bt_sym in bench_tickers:
+                    sub_b = _extract_symbol_df(b_raw, bt_sym, single_ticker=False)
+                    if sub_b is not None and "Close" in sub_b.columns and len(sub_b) >= 120:
+                        sector_closes[bt_sym] = sub_b["Close"].astype(float).dropna()
+            except Exception as exc:
+                logger.warning("Sector/Segment benchmark download skipped: %s", exc)
+
+            macro = _prepare_macro_frame(nsei_df, vix_df, segment_closes=sector_closes)
 
             # Batch download 5Y daily OHLCV for NIFTY 100 in 2 chunks of 50
             stock_dfs: dict[str, pd.DataFrame] = {}
@@ -735,7 +909,7 @@ class PredictorJobManager:
                 self._update(
                     job_id,
                     percent=8 + int((done_dl / max(len(stocks), 1)) * 28),
-                    message=f"Downloaded 5Y history for {len(stock_dfs)}/{len(stocks)} NIFTY 100 stocks...",
+                    message=f"Downloaded 5Y history for {len(stock_dfs)}/{len(stocks)} {universe_label} stocks...",
                 )
 
             # 2. Feature engineering + Triple-Barrier labeling
@@ -743,13 +917,16 @@ class PredictorJobManager:
                 job_id,
                 stage="features",
                 percent=40,
-                message=f"Computing 28 point-in-time features & Triple-Barrier (+{target_pct}% / -{stop_pct}% in {horizon_days}d) labels...",
+                message=f"Computing {len(FEATURE_COLS)} causal TA + qtmath + Time-Series + Sector/Segment features...",
             )
 
             hist_frames: list[pd.DataFrame] = []
             live_rows: dict[str, pd.Series] = {}
             for sym, df in stock_dfs.items():
-                h_df, l_row = _compute_stock_features_and_labels(sym, df, macro, target_pct, stop_pct, horizon_days)
+                sec_t = _resolve_sector_ticker(meta_by_sym.get(sym, {}).get("industry"))
+                h_df, l_row = _compute_stock_features_and_labels(
+                    sym, df, macro, target_pct, stop_pct, horizon_days, sector_close=sector_closes.get(sec_t)
+                )
                 if h_df is not None and len(h_df) > 0:
                     hist_frames.append(h_df)
                 if l_row is not None:

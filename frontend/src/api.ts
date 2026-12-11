@@ -7,6 +7,7 @@ import type {
   MasterRankData,
   MlPredictionJob,
   Nifty100QuantLabData,
+  OmniMlData,
   OptionHedgeQuote,
   PortfolioAuditData,
   PortfolioJob,
@@ -312,5 +313,11 @@ export async function fetchTimeSeriesAnalysis(
     const err = await res.json().catch(() => ({}))
     throw new Error(err.detail || `Could not analyze time-series for ${target}`)
   }
+  return res.json()
+}
+
+export async function fetchOmniMl(refresh = false): Promise<OmniMlData> {
+  const res = await fetch(`${API_BASE}/omni-ml${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to load Unified Omni-ML Meta-Predictor')
   return res.json()
 }

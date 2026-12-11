@@ -10,6 +10,7 @@ import {
   CircleDot,
   Clock,
   Compass,
+  Cpu,
   Eye,
   Flame,
   Layers,
@@ -35,6 +36,7 @@ import {
   fetchMasterRank,
   fetchMlJob,
   fetchNifty100QuantLab,
+  fetchOmniMl,
   fetchPortfolioAudit,
   fetchPortfolioJob,
   fetchPortfolioQuantLab,
@@ -57,6 +59,7 @@ import {
 import { MarketPulseBar } from './components/MarketPulseBar'
 import { DailyActionBrief } from './components/DailyActionBrief'
 import { MasterLeaderboard } from './components/MasterLeaderboard'
+import { OmniMlPanel } from './components/OmniMlPanel'
 import { BuzzPulsePanel } from './components/BuzzPulsePanel'
 import { SectorRotationPanel } from './components/SectorRotationPanel'
 import { WatchlistTrackerSection } from './components/WatchlistTrackerSection'
@@ -81,6 +84,7 @@ import type {
   MasterRankData,
   MlPredictionJob,
   Nifty100QuantLabData,
+  OmniMlData,
   PortfolioAuditData,
   PortfolioJob,
   PortfolioQuantLabData,
@@ -94,7 +98,7 @@ import type {
   WatchlistData,
 } from './types'
 
-type PageViewMode = 'brief' | 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner'
+type PageViewMode = 'brief' | 'omni' | 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner'
 
 export default function App() {
   const [viewMode, setViewMode] = useState<PageViewMode>('brief')
@@ -138,6 +142,8 @@ export default function App() {
   const [loadingNifty100Quant, setLoadingNifty100Quant] = useState<boolean>(false)
   const [tsOverview, setTsOverview] = useState<TimeSeriesOverviewData | null>(null)
   const [loadingTsOverview, setLoadingTsOverview] = useState<boolean>(false)
+  const [omniMl, setOmniMl] = useState<OmniMlData | null>(null)
+  const [loadingOmniMl, setLoadingOmniMl] = useState<boolean>(false)
 
   // Smart Money, Orders Won & Venn-ML state
   const [smartMoneyData, setSmartMoneyData] = useState<SmartMoneyVennData | null>(null)
@@ -344,6 +350,18 @@ export default function App() {
       // ignore
     } finally {
       setLoadingTsOverview(false)
+    }
+  }, [])
+
+  const loadOmniMl = useCallback(async (force = false) => {
+    setLoadingOmniMl(true)
+    try {
+      const data = await fetchOmniMl(force)
+      setOmniMl(data)
+    } catch {
+      // ignore
+    } finally {
+      setLoadingOmniMl(false)
     }
   }, [])
 
@@ -607,6 +625,7 @@ export default function App() {
     loadQuantLab(false)
     loadNifty100Quant(false)
     loadTsOverview(false)
+    loadOmniMl(false)
     loadSectors(false)
     loadWatchlist()
     loadPortfolio()
@@ -730,6 +749,7 @@ export default function App() {
             {(
               [
                 ['brief', "Today's Brief", Sparkles, 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'],
+                ['omni', 'Omni ML', Cpu, 'border-emerald-400/55 bg-gradient-to-r from-emerald-500/25 to-violet-500/25 text-emerald-200'],
                 ['both', 'All in One Page', LayoutGrid, 'border-slate-500/45 bg-slate-700/40 text-white'],
                 ['master', 'Master Rank', Trophy, 'border-amber-400/45 bg-amber-500/20 text-amber-200'],
                 ['venn', 'Venn & Smart Money', CircleDot, 'border-yellow-400/45 bg-yellow-500/20 text-yellow-200'],
@@ -791,6 +811,16 @@ export default function App() {
             }}
             onSelectStock={(sym) => setSelectedSymbol(sym)}
             onNavigateTab={(tab) => setViewMode(tab)}
+          />
+        )}
+
+        {/* SECTION -0.5: UNIFIED 2-LAYER OMNI-ML META-PREDICTOR (ALL 7 ENGINES) */}
+        {(viewMode === 'both' || viewMode === 'omni') && (
+          <OmniMlPanel
+            data={omniMl}
+            loading={loadingOmniMl}
+            onRefresh={() => loadOmniMl(true)}
+            onSelectStock={(sym) => setSelectedSymbol(sym)}
           />
         )}
 

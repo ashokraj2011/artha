@@ -1647,3 +1647,76 @@ export interface TimeSeriesAnalysisData {
     rs_60d_pct: number
   }[]
 }
+
+export interface OmniMlWaterfall {
+  layer1_ml_pct: number
+  has_layer1_ml: boolean
+  quant_delta_pct: number
+  smart_money_delta_pct: number
+  cfa_delta_pct: number
+  ts_sector_delta_pct: number
+  buzz_risk_delta_pct: number
+  final_omni_pct: number
+}
+
+export interface OmniMlItem {
+  symbol: string
+  company_name: string
+  sector: string
+  index_tier: string
+  is_owned: boolean
+  is_dark_horse: boolean
+  price: number
+  change_1d_pct: number
+  setup_type: string
+  rsi14: number
+  target_price: number
+  expected_swing_pct: number
+  stop_loss: number
+  stop_loss_pct: number
+  risk_reward: number
+  omni_win_prob_pct: number
+  omni_edge_pct: number
+  omni_ev_pct: number
+  omni_kelly_pct: number
+  suggested_rs_per_1l: number
+  engines_agreeing: number
+  action_verdict: 'Strong Buy' | 'Buy on Pullback' | 'Accumulate' | 'Wait for Dip' | 'Hold / Watch' | 'Avoid / Wait'
+  action_rank: number
+  entry_style: string
+  serial_regime: string
+  vol_regime: string
+  cfa_grade: string | null
+  psr_pct: number | null
+  slip_5l_bps: number
+  key_signals: string[]
+  waterfall: OmniMlWaterfall
+}
+
+export interface OmniMlData {
+  computed_at: string
+  compute_sec: number
+  architecture: {
+    layer1_name: string
+    layer1_oos_auc: number | null
+    layer1_oos_win_pct: number | null
+    layer1_profit_factor: number | null
+    layer1_base_rate_pct: number
+    layer1_psr_pct: number | null
+    layer2_name: string
+    layer3_feature_store: {
+      days_logged: number
+      target_days_for_meta_train: number
+      total_snapshots: number
+      mode: string
+    }
+  }
+  summary: {
+    total_scored: number
+    strong_buy_count: number
+    pullback_buy_count: number
+    high_consensus_count: number
+    sectors: string[]
+  }
+  items: OmniMlItem[]
+}

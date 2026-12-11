@@ -9,6 +9,7 @@ from .cache import get_latest_scan, init_db
 from .cfa import compute_portfolio_cfa_risk
 from .dark_horses import dark_horses_manager
 from .master_rank import compute_master_leaderboard
+from .omni_ml import compute_omni_ml_predictions
 from .portfolio import (
     ensure_default_portfolio,
     get_portfolio_audit,
@@ -397,3 +398,11 @@ def timeseries_analyze(
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Time-series analysis error: {exc}")
+
+
+@app.get("/api/omni-ml")
+def omni_ml_unified(refresh: bool = Query(default=False)) -> dict:
+    try:
+        return compute_omni_ml_predictions(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Omni-ML Meta-Predictor error: {exc}")
