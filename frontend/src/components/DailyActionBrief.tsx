@@ -41,7 +41,7 @@ interface DailyActionBriefProps {
   refreshing: boolean
   onRefreshAll: () => void
   onSelectStock: (symbol: string) => void
-  onNavigateTab: (tab: 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner') => void
+  onNavigateTab: (tab: 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner') => void
 }
 
 function fmtLakhs(val: number): string {

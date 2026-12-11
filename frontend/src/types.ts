@@ -1497,3 +1497,153 @@ export interface Nifty100QuantLabData {
   }
   cointegrated_pairs: Nifty100QuantPair[]
 }
+
+export interface TimeSeriesOverviewRow {
+  id: string
+  name: string
+  category: 'Segment' | 'Sector'
+  price: number
+  ret_1m_pct: number | null
+  ret_3m_pct: number | null
+  ret_1y_pct: number | null
+  cagr_pct: number
+  rs_60d_pct: number
+  sharpe_ann: number
+  hurst: number
+  hurst_regime: string
+  trend_zscore: number
+  garch_vol_pct: number
+  vol_percentile: number
+  drawdown_pct: number
+  hmm_regime: string
+  hmm_calm_pct: number
+  curr_month: string
+  curr_month_avg_pct: number
+  curr_month_win_pct: number
+  next_month: string
+  next_month_avg_pct: number
+  next_month_win_pct: number
+}
+
+export interface TimeSeriesOverviewData {
+  computed_at: string
+  compute_sec: number
+  segments: TimeSeriesOverviewRow[]
+  sectors: TimeSeriesOverviewRow[]
+}
+
+export interface TimeSeriesMonthStat {
+  month_num: number
+  month: string
+  avg_return_pct: number
+  median_return_pct: number
+  win_rate_pct: number
+  best_pct: number
+  worst_pct: number
+  years: number
+  is_current_month: boolean
+  is_next_month: boolean
+}
+
+export interface TimeSeriesAnalysisData {
+  period: '2y' | '5y' | '10y'
+  compute_sec: number
+  computed_at: string
+  meta: {
+    id: string
+    ticker: string
+    name: string
+    category: 'Segment' | 'Sector' | 'Stock'
+  }
+  history: {
+    start_date: string
+    end_date: string
+    trading_days: number
+    years: number
+  }
+  performance: {
+    price: number
+    ret_1w_pct: number | null
+    ret_1m_pct: number | null
+    ret_3m_pct: number | null
+    ret_6m_pct: number | null
+    ret_1y_pct: number | null
+    cagr_pct: number
+    ann_vol_pct: number
+    sharpe_ann: number
+    psr_pct: number
+    vol_drag_pct: number
+    skew: number
+    kurtosis: number
+    beta_vs_nifty: number
+    corr_vs_nifty: number
+    rs_60d_vs_nifty_pct: number
+  }
+  persistence: {
+    hurst: number
+    regime: string
+    hint: string
+    adf_detrended_stat: number
+    detrended_stationary: boolean
+    half_life_days: number | null
+    trend_zscore: number
+    trend_distance_pct: number
+    acf_sig_band: number
+    acf: { lag: number; acf: number; significant: boolean }[]
+  }
+  volatility: {
+    garch_forecast_vol_pct: number
+    cone: {
+      windows: {
+        window_days: number
+        current_vol_pct: number
+        p10_pct: number
+        p25_pct: number
+        p50_pct: number
+        p75_pct: number
+        p90_pct: number
+        percentile: number
+      }[]
+      vol_20d_percentile: number
+      verdict: string
+    }
+  }
+  drawdown: {
+    current_drawdown_pct: number
+    max_drawdown_5y_pct: number
+    max_drawdown_date: string
+    pct_days_within_5pct_of_ath: number
+    avg_recovery_days: number | null
+  }
+  hmm: {
+    current_regime: string
+    calm_prob_pct: number
+    stress_prob_pct: number
+    calm_state_vol_pct: number
+    stress_state_vol_pct: number
+    calm_persistence_pct: number
+    calm_avg_days: number
+    stress_avg_days: number
+    calm_long_run_pct: number
+  }
+  seasonality: {
+    months: TimeSeriesMonthStat[]
+    best_months: string[]
+    worst_months: string[]
+    current_month: TimeSeriesMonthStat
+    next_month: TimeSeriesMonthStat
+  }
+  lead_lag: {
+    lags: { lag_days: number; corr: number }[]
+    verdict: string
+  }
+  series: {
+    date: string
+    price: number
+    trend: number
+    drawdown_pct: number
+    garch_vol_pct: number
+    calm_prob_pct: number
+    rs_60d_pct: number
+  }[]
+}

@@ -14,6 +14,7 @@ import {
   Flame,
   Layers,
   LayoutGrid,
+  LineChart,
   Radar,
   Scale,
   Sparkles,
@@ -42,6 +43,7 @@ import {
   fetchSectorRotation,
   fetchSellPlan,
   fetchSmartMoneyJob,
+  fetchTimeSeriesOverview,
   fetchWatchlist,
   importPortfolioHoldings,
   saveXBearerToken,
@@ -61,6 +63,7 @@ import { WatchlistTrackerSection } from './components/WatchlistTrackerSection'
 import { PortfolioSection } from './components/PortfolioSection'
 import { CfaRiskDashboard } from './components/CfaRiskDashboard'
 import { QuantLabPanel } from './components/QuantLabPanel'
+import { TimeSeriesLabPanel } from './components/TimeSeriesLabPanel'
 import { VennSmartMoneyPanel } from './components/VennSmartMoneyPanel'
 import { DarkHorsesPanel } from './components/DarkHorsesPanel'
 import { SellAdvisorPanel } from './components/SellAdvisorPanel'
@@ -86,11 +89,12 @@ import type {
   SellPlanData,
   SmartMoneyJob,
   SmartMoneyVennData,
+  TimeSeriesOverviewData,
   UniverseId,
   WatchlistData,
 } from './types'
 
-type PageViewMode = 'brief' | 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner'
+type PageViewMode = 'brief' | 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner'
 
 export default function App() {
   const [viewMode, setViewMode] = useState<PageViewMode>('brief')
@@ -132,6 +136,8 @@ export default function App() {
   const [loadingQuantLab, setLoadingQuantLab] = useState<boolean>(false)
   const [nifty100Quant, setNifty100Quant] = useState<Nifty100QuantLabData | null>(null)
   const [loadingNifty100Quant, setLoadingNifty100Quant] = useState<boolean>(false)
+  const [tsOverview, setTsOverview] = useState<TimeSeriesOverviewData | null>(null)
+  const [loadingTsOverview, setLoadingTsOverview] = useState<boolean>(false)
 
   // Smart Money, Orders Won & Venn-ML state
   const [smartMoneyData, setSmartMoneyData] = useState<SmartMoneyVennData | null>(null)
@@ -326,6 +332,18 @@ export default function App() {
       // ignore
     } finally {
       setLoadingNifty100Quant(false)
+    }
+  }, [])
+
+  const loadTsOverview = useCallback(async (force = false) => {
+    setLoadingTsOverview(true)
+    try {
+      const data = await fetchTimeSeriesOverview(force)
+      setTsOverview(data)
+    } catch {
+      // ignore
+    } finally {
+      setLoadingTsOverview(false)
     }
   }, [])
 
@@ -588,6 +606,7 @@ export default function App() {
     loadCfaRisk(false)
     loadQuantLab(false)
     loadNifty100Quant(false)
+    loadTsOverview(false)
     loadSectors(false)
     loadWatchlist()
     loadPortfolio()
@@ -718,6 +737,7 @@ export default function App() {
                 ['sell', 'Sell & Rotate', ArrowDownUp, 'border-rose-400/45 bg-rose-500/20 text-rose-200'],
                 ['cfa', 'CFA Risk', Scale, 'border-cyan-400/45 bg-cyan-500/20 text-cyan-200'],
                 ['quant', 'Quant Lab', Calculator, 'border-indigo-400/45 bg-indigo-500/20 text-indigo-200'],
+                ['timeseries', 'Time Series', LineChart, 'border-teal-400/45 bg-teal-500/20 text-teal-200'],
                 ['buzz', 'News & Buzz', Flame, 'border-orange-400/45 bg-orange-500/20 text-orange-200'],
                 ['sectors', 'Sector Rotation', Compass, 'border-teal-500/35 bg-teal-500/20 text-teal-200'],
                 [
@@ -841,6 +861,16 @@ export default function App() {
             loadingNifty100={loadingNifty100Quant}
             onRefreshPortfolio={() => loadQuantLab(true)}
             onRefreshNifty100={() => loadNifty100Quant(true)}
+            onSelectStock={(sym) => setSelectedSymbol(sym)}
+          />
+        )}
+
+        {/* SECTION 0.68: TIME-SERIES ANALYSIS LAB (SEGMENTS, SECTORS & ANY NSE STOCK) */}
+        {(viewMode === 'both' || viewMode === 'timeseries') && (
+          <TimeSeriesLabPanel
+            overview={tsOverview}
+            loadingOverview={loadingTsOverview}
+            onRefreshOverview={() => loadTsOverview(true)}
             onSelectStock={(sym) => setSelectedSymbol(sym)}
           />
         )}

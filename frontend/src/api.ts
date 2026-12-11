@@ -17,6 +17,8 @@ import type {
   SmartMoneyJob,
   SmartMoneyVennData,
   StockDetail,
+  TimeSeriesAnalysisData,
+  TimeSeriesOverviewData,
   UniverseId,
   WatchlistData,
 } from './types'
@@ -289,5 +291,26 @@ export async function fetchOptionHedgeQuote(params: {
   }
   const res = await fetch(`${API_BASE}/quant/option-pricer?${qs.toString()}`)
   if (!res.ok) throw new Error('Failed to price Black-Scholes NIFTY protective put')
+  return res.json()
+}
+
+export async function fetchTimeSeriesOverview(refresh = false): Promise<TimeSeriesOverviewData> {
+  const res = await fetch(`${API_BASE}/timeseries/overview${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to load Time-Series segment & sector overview')
+  return res.json()
+}
+
+export async function fetchTimeSeriesAnalysis(
+  target: string,
+  period: '2y' | '5y' | '10y' = '5y',
+  refresh = false
+): Promise<TimeSeriesAnalysisData> {
+  const qs = new URLSearchParams({ target, period })
+  if (refresh) qs.set('refresh', 'true')
+  const res = await fetch(`${API_BASE}/timeseries/analyze?${qs.toString()}`)
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Could not analyze time-series for ${target}`)
+  }
   return res.json()
 }

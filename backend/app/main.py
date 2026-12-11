@@ -23,6 +23,7 @@ from .sectors import get_sector_rotation
 from .sell_engine import compute_portfolio_sell_plan
 from .sentiment import get_market_buzz, save_x_bearer_token
 from .smart_money import smart_money_manager
+from .timeseries_lab import analyze_timeseries_target, compute_timeseries_overview, get_timeseries_catalog
 from .universe import list_universes
 from .watchlist import (
     add_watchlist_item,
@@ -369,3 +370,30 @@ def quant_option_pricer(
         hedge_coverage_pct=hedge_coverage_pct,
         rf_pct=float(mi.get("risk_free_pct", 7.0)),
     )
+
+
+@app.get("/api/timeseries/catalog")
+def timeseries_catalog() -> dict:
+    return get_timeseries_catalog()
+
+
+@app.get("/api/timeseries/overview")
+def timeseries_overview(refresh: bool = Query(default=False)) -> dict:
+    try:
+        return compute_timeseries_overview(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Time-series overview error: {exc}")
+
+
+@app.get("/api/timeseries/analyze")
+def timeseries_analyze(
+    target: str = Query(default="NIFTY50", min_length=1, max_length=32),
+    period: str = Query(default="5y", pattern="^(2y|5y|10y)$"),
+    refresh: bool = Query(default=False),
+) -> dict:
+    try:
+        return analyze_timeseries_target(target=target, period=period, force_refresh=refresh)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Time-series analysis error: {exc}")
