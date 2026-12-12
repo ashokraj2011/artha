@@ -1,0 +1,662 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Activity,
+  AlertTriangle,
+  Bot,
+  Brain,
+  Clock,
+  Crown,
+  FlaskConical,
+  Pause,
+  Play,
+  RefreshCw,
+  Target,
+} from 'lucide-react'
+import { fetchPaperDashboard, runPaperCycle, setPaperAuto } from '../api'
+import type { PaperDashboardData, PaperEquityPoint, PaperStrategyStats } from '../types'
+
+interface PaperTradingPanelProps {
+  onSelectStock: (symbol: string) => void
+}
+
+const STRAT_COLORS: Record<string, string> = {
+  omni_ml: '#34d399',
+  fluid: '#38bdf8',
+  leadlag: '#a78bfa',
+  cfa_quality: '#fbbf24',
+  consensus: '#f472b6',
+  committee: '#fb923c',
+  benchmark: '#94a3b8',
+}
+
+function fmtInr(v: number): string {
+  const abs = Math.abs(v)
+  const sign = v < 0 ? '-' : ''
+  if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(2)} Cr`
+  if (abs >= 1e5) return `${sign}₹${(abs / 1e5).toFixed(2)} L`
+  return `${sign}₹${abs.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
+}
+
+function pct(v: number | null | undefined, digits = 2): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—'
+  return `${v >= 0 ? '+' : ''}${v.toFixed(digits)}%`
+}
+
+function tone(v: number | null | undefined): string {
+  if (v === null || v === undefined) return 'text-slate-400'
+  return v >= 0 ? 'text-emerald-300' : 'text-rose-300'
+}
+
+function EquityChart({ series }: { series: Array<{ id: string; name: string; points: PaperEquityPoint[] }> }) {
+  const W = 900
+  const H = 240
+  const pad = { l: 56, r: 16, t: 12, b: 28 }
+  const allDates = useMemo(() => {
+    const s = new Set<string>()
+    series.forEach((ser) => ser.points.forEach((p) => s.add(p.date)))
+    return Array.from(s).sort()
+  }, [series])
+  const allVals = series.flatMap((s) => s.points.map((p) => p.equity))
+  if (allDates.length < 2 || allVals.length === 0) {
+    return (
+      <div className="flex h-[200px] items-center justify-center rounded-xl border border-dashed border-slate-800 text-xs text-slate-500">
+        Equity curves appear after the first trading session is processed (orders fill at the next open).
+      </div>
+    )
+  }
+  const minV = Math.min(...allVals)
+  const maxV = Math.max(...allVals)
+  const span = Math.max(maxV - minV, 2000)
+  const lo = minV - span * 0.08
+  const hi = maxV + span * 0.08
+  const x = (d: string) => pad.l + (allDates.indexOf(d) / (allDates.length - 1)) * (W - pad.l - pad.r)
+  const y = (v: number) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b)
+  const ticks = [lo, (lo + hi) / 2, hi]
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-[240px] w-full">
+      {ticks.map((t) => (
+        <g key={t}>
+          <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="#1e293b" strokeDasharray="3 4" />
+          <text x={pad.l - 6} y={y(t) + 3} textAnchor="end" fontSize="10" fill="#64748b">
+            {(t / 1e5).toFixed(2)}L
+          </text>
+        </g>
+      ))}
+      <line x1={pad.l} x2={W - pad.r} y1={y(1_000_000)} y2={y(1_000_000)} stroke="#475569" strokeWidth="1" />
+      {series.map((ser) => {
+        if (ser.points.length < 2) return null
+        const d = ser.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(p.date).toFixed(1)},${y(p.equity).toFixed(1)}`).join(' ')
+        return (
+          <path
+            key={ser.id}
+            d={d}
+            fill="none"
+            stroke={STRAT_COLORS[ser.id] ?? '#e2e8f0'}
+            strokeWidth={ser.id === 'benchmark' ? 1.5 : 2}
+            strokeDasharray={ser.id === 'benchmark' ? '5 4' : undefined}
+          />
+        )
+      })}
+      <text x={pad.l} y={H - 8} fontSize="10" fill="#64748b">{allDates[0]}</text>
+      <text x={W - pad.r} y={H - 8} textAnchor="end" fontSize="10" fill="#64748b">{allDates[allDates.length - 1]}</text>
+    </svg>
+  )
+}
+
+export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
+  const [data, setData] = useState<PaperDashboardData | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [stratFilter, setStratFilter] = useState<string>('ALL')
+  const [tradeTab, setTradeTab] = useState<'positions' | 'pending' | 'closed'>('positions')
+  const pollRef = useRef<number | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await fetchPaperDashboard()
+      setData(res)
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load paper trading')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  // Poll quickly while a cycle runs, slowly otherwise
+  useEffect(() => {
+    const running = data?.scheduler?.running
+    if (pollRef.current) window.clearInterval(pollRef.current)
+    pollRef.current = window.setInterval(load, running ? 4000 : 60000)
+    return () => {
+      if (pollRef.current) window.clearInterval(pollRef.current)
+    }
+  }, [data?.scheduler?.running, load])
+
+  const handleRunNow = async () => {
+    try {
+      await runPaperCycle()
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start cycle')
+    }
+  }
+
+  const handleToggleAuto = async () => {
+    if (!data) return
+    await setPaperAuto(!data.scheduler.auto_enabled)
+    await load()
+  }
+
+  const strategies = data?.strategies ?? []
+  const fb = data?.feedback
+  const sched = data?.scheduler
+
+  const series = useMemo(() => {
+    const s = strategies.map((st) => ({ id: st.id, name: st.name, points: st.equity_curve }))
+    if (data?.benchmark) s.push({ id: 'benchmark', name: `${data.benchmark.symbol} (Benchmark)`, points: data.benchmark.equity_curve })
+    return s
+  }, [strategies, data?.benchmark])
+
+  const positions = (data?.positions ?? []).filter((p) => stratFilter === 'ALL' || p.strategy === stratFilter)
+  const pending = (data?.pending ?? []).filter((p) => stratFilter === 'ALL' || p.strategy === stratFilter)
+  const closed = (data?.closed_recent ?? []).filter((p) => stratFilter === 'ALL' || p.strategy === stratFilter)
+
+  if (loading && !data) {
+    return (
+      <div className="rounded-2xl border border-lime-500/30 bg-[#0C1324] p-10 text-center">
+        <FlaskConical className="mx-auto h-8 w-8 animate-pulse text-lime-400" />
+        <div className="mt-3 text-sm font-bold text-white">Loading Paper Trading Arena...</div>
+      </div>
+    )
+  }
+
+  if (error && !data) {
+    return (
+      <div className="rounded-2xl border border-rose-500/30 bg-rose-950/20 p-6 text-center">
+        <AlertTriangle className="mx-auto h-6 w-6 text-rose-400" />
+        <div className="mt-2 text-sm font-bold text-rose-200">{error}</div>
+        <button onClick={load} className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/20 px-4 py-1.5 text-xs font-semibold text-rose-100">
+          Retry
+        </button>
+      </div>
+    )
+  }
+
+  if (!data) return null
+
+  const leaderId = data.leader?.id
+
+  return (
+    <div className="space-y-6">
+      {/* HEADER + AUTOPILOT */}
+      <div className="rounded-2xl border border-lime-500/30 bg-gradient-to-br from-[#0F1A10] via-[#0C1426] to-[#090F1D] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-lime-400/40 bg-lime-500/15">
+              <FlaskConical className="h-5 w-5 text-lime-300" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-extrabold tracking-tight text-white">Paper Trading Arena · Model vs Model</h2>
+                <span className="rounded-full border border-lime-400/40 bg-lime-500/15 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-lime-200">
+                  6 Bots × ₹10 L Virtual · Self-Learning
+                </span>
+              </div>
+              <p className="mt-0.5 max-w-3xl text-xs text-slate-400">
+                Each Artha model trades its own book automatically: signals after the close, fills at the next open, stop / target / time exits on daily bars,
+                0.25% round-trip costs. Every signal is graded at +1/+3/+5/+10/+20 sessions and fed back to retrain Omni-ML's engine weights.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleToggleAuto}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                sched?.auto_enabled
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                  : 'border-slate-700 bg-slate-900 text-slate-400'
+              }`}
+            >
+              {sched?.auto_enabled ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+              Auto-Pilot {sched?.auto_enabled ? 'ON' : 'OFF'}
+            </button>
+            <button
+              onClick={handleRunNow}
+              disabled={sched?.running}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-lime-500/40 bg-lime-500/15 px-3.5 py-2 text-xs font-semibold text-lime-200 transition hover:bg-lime-500/25 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${sched?.running ? 'animate-spin' : ''}`} />
+              {sched?.running ? `Running: ${sched.stage}...` : 'Run Cycle Now'}
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+            <div className="text-[10px] uppercase text-slate-400">Arena Started</div>
+            <div className="mt-0.5 font-mono-num text-sm font-black text-white">{data.start_date ?? 'Not yet'}</div>
+            <div className="text-[10px] text-slate-500">{data.sessions_live ?? 0} sessions live</div>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+            <div className="text-[10px] uppercase text-slate-400">Last Cycle</div>
+            <div className="mt-0.5 font-mono-num text-sm font-black text-white">
+              {data.last_cycle_at ? new Date(data.last_cycle_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
+            </div>
+            <div className="text-[10px] text-slate-500">Bars through {data.last_bar_date ?? '—'}</div>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+            <div className="flex items-center gap-1 text-[10px] uppercase text-slate-400">
+              <Clock className="h-3 w-3" /> Next Auto Cycle
+            </div>
+            <div className="mt-0.5 font-mono-num text-sm font-black text-lime-300">{sched?.next_run ?? '—'}</div>
+            <div className="text-[10px] text-slate-500">Daily after 15:45 IST</div>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+            <div className="text-[10px] uppercase text-slate-400">NIFTY Benchmark</div>
+            <div className={`mt-0.5 font-mono-num text-sm font-black ${tone(data.benchmark?.total_return_pct)}`}>
+              {pct(data.benchmark?.total_return_pct)}
+            </div>
+            <div className="text-[10px] text-slate-500">{data.benchmark?.symbol} buy &amp; hold</div>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+            <div className="text-[10px] uppercase text-slate-400">Open / Pending</div>
+            <div className="mt-0.5 font-mono-num text-sm font-black text-white">
+              {data.positions?.length ?? 0} / {data.pending?.length ?? 0}
+            </div>
+            <div className="text-[10px] text-slate-500">Fill at next open</div>
+          </div>
+          <div className="rounded-xl border border-amber-500/30 bg-amber-950/15 p-3">
+            <div className="flex items-center gap-1 text-[10px] uppercase text-amber-300">
+              <Crown className="h-3 w-3" /> Current Leader
+            </div>
+            <div className="mt-0.5 truncate text-sm font-black text-amber-200">{data.leader?.name ?? 'Too early'}</div>
+            <div className="text-[10px] text-slate-500">{data.leader?.basis ?? 'Needs first closed results'}</div>
+          </div>
+        </div>
+        {sched?.error && (
+          <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs text-rose-300">Last cycle error: {sched.error}</div>
+        )}
+      </div>
+
+      {/* LEADERBOARD */}
+      <div className="rounded-2xl border border-slate-800 bg-[#0C1324] p-5">
+        <h3 className="flex items-center gap-2 text-sm font-extrabold text-white">
+          <Bot className="h-4 w-4 text-lime-400" /> Strategy Leaderboard
+        </h3>
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {[...strategies]
+            .sort((a, b) => b.total_return_pct - a.total_return_pct)
+            .map((s: PaperStrategyStats) => (
+              <button
+                key={s.id}
+                onClick={() => setStratFilter(stratFilter === s.id ? 'ALL' : s.id)}
+                className={`rounded-xl border p-3.5 text-left transition ${
+                  stratFilter === s.id ? 'border-lime-400/60 bg-lime-500/10' : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: STRAT_COLORS[s.id] }} />
+                    <span className="text-xs font-bold text-white">{s.name}</span>
+                  </div>
+                  {leaderId === s.id && <Crown className="h-3.5 w-3.5 text-amber-300" />}
+                </div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className={`font-mono-num text-xl font-black ${tone(s.total_return_pct)}`}>{pct(s.total_return_pct)}</span>
+                  <span className={`font-mono-num text-[11px] ${tone(s.alpha_vs_nifty_pct)}`}>α {pct(s.alpha_vs_nifty_pct)}</span>
+                </div>
+                <div className="font-mono-num text-[11px] text-slate-400">{fmtInr(s.equity)}</div>
+                <div className="mt-2 grid grid-cols-3 gap-1 font-mono-num text-[10px]">
+                  <div>
+                    <div className="text-slate-500">Trades</div>
+                    <div className="font-bold text-slate-200">{s.trades_closed}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Win</div>
+                    <div className="font-bold text-slate-200">{s.win_rate_pct !== null ? `${s.win_rate_pct}%` : '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">PF</div>
+                    <div className="font-bold text-slate-200">{s.profit_factor ?? '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Max DD</div>
+                    <div className="font-bold text-rose-300">{s.max_drawdown_pct}%</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Open</div>
+                    <div className="font-bold text-slate-200">{s.open_positions}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">Queued</div>
+                    <div className="font-bold text-slate-200">{s.pending_orders}</div>
+                  </div>
+                </div>
+                <p className="mt-2 line-clamp-2 text-[10px] text-slate-500">{s.description}</p>
+              </button>
+            ))}
+        </div>
+
+        <div className="mt-5">
+          <div className="mb-2 flex flex-wrap items-center gap-3 text-[11px]">
+            {series.map((s) => (
+              <span key={s.id} className="inline-flex items-center gap-1 text-slate-300">
+                <span className="h-2 w-3 rounded-sm" style={{ background: STRAT_COLORS[s.id] }} /> {s.name}
+              </span>
+            ))}
+          </div>
+          <EquityChart series={series} />
+        </div>
+      </div>
+
+      {/* SIGNAL QUALITY LEDGER */}
+      <div className="rounded-2xl border border-slate-800 bg-[#0C1324] p-5">
+        <h3 className="flex items-center gap-2 text-sm font-extrabold text-white">
+          <Target className="h-4 w-4 text-cyan-400" /> Signal Quality Ledger (top-10 signals per model per day, traded or not)
+        </h3>
+        <p className="mt-0.5 text-xs text-slate-400">Average realized return and hit rate from the next open, measured at each horizon once it has actually happened.</p>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                <th className="py-2 pr-2">Model</th>
+                <th className="py-2 px-2">Signals</th>
+                {[1, 3, 5, 10, 20].map((h) => (
+                  <th key={h} className="py-2 px-2">+{h}D avg / hit</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {strategies.map((s) => (
+                <tr key={s.id}>
+                  <td className="py-2 pr-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-white">
+                      <span className="h-2 w-2 rounded-full" style={{ background: STRAT_COLORS[s.id] }} />
+                      {s.name}
+                    </span>
+                  </td>
+                  <td className="py-2 px-2 font-mono-num text-slate-300">
+                    {s.signal_quality.signals} <span className="text-slate-500">({s.signal_quality.filled} live)</span>
+                  </td>
+                  {[1, 3, 5, 10, 20].map((h) => {
+                    const avg = s.signal_quality[`avg_${h}d`] as number | null
+                    const hit = s.signal_quality[`hit_${h}d`] as number | null
+                    const n = s.signal_quality[`n_${h}d`] as number | null
+                    return (
+                      <td key={h} className="py-2 px-2 font-mono-num">
+                        {n ? (
+                          <>
+                            <span className={tone(avg)}>{pct(avg)}</span>
+                            <span className="text-slate-500"> · {hit}% ({n})</span>
+                          </>
+                        ) : (
+                          <span className="text-slate-600">pending</span>
+                        )}
+                      </td>
+                    )
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* POSITIONS / PENDING / CLOSED */}
+      <div className="rounded-2xl border border-slate-800 bg-[#0C1324] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="flex items-center gap-2 text-sm font-extrabold text-white">
+            <Activity className="h-4 w-4 text-emerald-400" /> Paper Book {stratFilter !== 'ALL' && <span className="text-xs text-lime-300">· {strategies.find((s) => s.id === stratFilter)?.name}</span>}
+          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={stratFilter}
+              onChange={(e) => setStratFilter(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+            >
+              <option value="ALL">All models</option>
+              {strategies.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px] font-semibold">
+              {([
+                ['positions', `Open (${positions.length})`],
+                ['pending', `Queued for Next Open (${pending.length})`],
+                ['closed', `Closed (${closed.length})`],
+              ] as const).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  onClick={() => setTradeTab(k)}
+                  className={`rounded-md px-2.5 py-1 transition ${tradeTab === k ? 'bg-emerald-500/20 text-emerald-200' : 'text-slate-400 hover:text-slate-200'}`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-3 overflow-x-auto">
+          {tradeTab === 'positions' && (
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                  <th className="py-2 pr-2">Symbol</th>
+                  <th className="py-2 px-2">Model</th>
+                  <th className="py-2 px-2">Entry</th>
+                  <th className="py-2 px-2">Last</th>
+                  <th className="py-2 px-2">SL / Target</th>
+                  <th className="py-2 px-2">Held</th>
+                  <th className="py-2 pl-2 text-right">Unrealized</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {positions.map((p) => (
+                  <tr key={`${p.strategy}-${p.symbol}`}>
+                    <td className="py-2 pr-2">
+                      <button onClick={() => onSelectStock(p.symbol)} className="font-bold text-white hover:text-lime-300">{p.symbol}</button>
+                      <div className="text-[10px] text-slate-500">{p.note}</div>
+                    </td>
+                    <td className="py-2 px-2 text-[11px]" style={{ color: STRAT_COLORS[p.strategy] }}>{p.strategy_name}</td>
+                    <td className="py-2 px-2 font-mono-num text-slate-300">₹{p.entry_price} <span className="text-slate-500">× {p.qty}</span><div className="text-[10px] text-slate-500">{p.entry_date}</div></td>
+                    <td className="py-2 px-2 font-mono-num text-white">₹{p.last_price}</td>
+                    <td className="py-2 px-2 font-mono-num"><span className="text-rose-300">₹{p.stop_loss}</span> / <span className="text-emerald-300">₹{p.target}</span></td>
+                    <td className="py-2 px-2 font-mono-num text-slate-300">{p.days_held}/{p.max_hold}d</td>
+                    <td className={`py-2 pl-2 text-right font-mono-num font-bold ${tone(p.unrealized_pct)}`}>
+                      {pct(p.unrealized_pct)}<div className="text-[10px] font-normal">{fmtInr(p.unrealized_pnl)}</div>
+                    </td>
+                  </tr>
+                ))}
+                {positions.length === 0 && (
+                  <tr><td colSpan={7} className="py-6 text-center text-xs text-slate-500">No open paper positions yet — queued orders fill at the next session open.</td></tr>
+                )}
+              </tbody>
+            </table>
+          )}
+
+          {tradeTab === 'pending' && (
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                  <th className="py-2 pr-2">Symbol</th>
+                  <th className="py-2 px-2">Model</th>
+                  <th className="py-2 px-2">Signal Date</th>
+                  <th className="py-2 px-2">Ref Price</th>
+                  <th className="py-2 px-2">SL / Target</th>
+                  <th className="py-2 px-2">Max Hold</th>
+                  <th className="py-2 pl-2">Why</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {pending.map((o) => (
+                  <tr key={`${o.strategy}-${o.symbol}`}>
+                    <td className="py-2 pr-2"><button onClick={() => onSelectStock(o.symbol)} className="font-bold text-white hover:text-lime-300">{o.symbol}</button></td>
+                    <td className="py-2 px-2 text-[11px]" style={{ color: STRAT_COLORS[o.strategy] }}>{o.strategy_name}</td>
+                    <td className="py-2 px-2 font-mono-num text-slate-300">{o.signal_date}</td>
+                    <td className="py-2 px-2 font-mono-num text-white">₹{o.ref_price}</td>
+                    <td className="py-2 px-2 font-mono-num"><span className="text-rose-300">₹{o.stop_loss}</span> / <span className="text-emerald-300">₹{o.target}</span></td>
+                    <td className="py-2 px-2 font-mono-num text-slate-300">{o.max_hold}d</td>
+                    <td className="py-2 pl-2 text-[11px] text-slate-400">{o.note}</td>
+                  </tr>
+                ))}
+                {pending.length === 0 && (
+                  <tr><td colSpan={7} className="py-6 text-center text-xs text-slate-500">No queued orders.</td></tr>
+                )}
+              </tbody>
+            </table>
+          )}
+
+          {tradeTab === 'closed' && (
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                  <th className="py-2 pr-2">Symbol</th>
+                  <th className="py-2 px-2">Model</th>
+                  <th className="py-2 px-2">Entry → Exit</th>
+                  <th className="py-2 px-2">Reason</th>
+                  <th className="py-2 px-2">Days</th>
+                  <th className="py-2 pl-2 text-right">Return</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {closed.map((t, i) => (
+                  <tr key={`${t.strategy}-${t.symbol}-${t.exit_date}-${i}`}>
+                    <td className="py-2 pr-2"><button onClick={() => onSelectStock(t.symbol)} className="font-bold text-white hover:text-lime-300">{t.symbol}</button></td>
+                    <td className="py-2 px-2 text-[11px]" style={{ color: STRAT_COLORS[t.strategy] }}>{t.strategy_name}</td>
+                    <td className="py-2 px-2 font-mono-num text-slate-300">₹{t.entry_price} ({t.entry_date}) → ₹{t.exit_price} ({t.exit_date})</td>
+                    <td className={`py-2 px-2 text-[11px] font-semibold ${t.reason === 'Target' ? 'text-emerald-300' : t.reason === 'Stop-Loss' ? 'text-rose-300' : 'text-slate-300'}`}>{t.reason}</td>
+                    <td className="py-2 px-2 font-mono-num text-slate-300">{t.days_held}</td>
+                    <td className={`py-2 pl-2 text-right font-mono-num font-bold ${tone(t.ret_pct)}`}>{pct(t.ret_pct)}<div className="text-[10px] font-normal">{fmtInr(t.pnl)}</div></td>
+                  </tr>
+                ))}
+                {closed.length === 0 && (
+                  <tr><td colSpan={6} className="py-6 text-center text-xs text-slate-500">No closed paper trades yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
+      {/* SELF-LEARNING FEEDBACK LOOP */}
+      {fb && (
+        <div className="rounded-2xl border border-violet-500/25 bg-[#0C1324] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-extrabold text-white">
+                <Brain className="h-4 w-4 text-violet-400" /> Self-Learning Loop · Omni-ML Engine Weights
+              </h3>
+              <p className="mt-0.5 max-w-3xl text-xs text-slate-400">
+                Label: {fb.label_definition}. New weights are adopted only if they beat the current weights on the newest 30% of days (log-loss).
+              </p>
+            </div>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                fb.weights_adopted ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200' : 'border-slate-700 bg-slate-900 text-slate-300'
+              }`}
+            >
+              {fb.weights_adopted ? `Learned weights v${fb.weights_version} active` : 'Hand-calibrated weights active'}
+            </span>
+          </div>
+
+          {/* Progress */}
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="text-[10px] uppercase text-slate-400">Resolved Outcome Labels</div>
+              <div className="mt-1 font-mono-num text-lg font-black text-white">
+                {fb.final_labels} <span className="text-xs text-slate-500">/ {fb.min_labels_required}</span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div className="h-full rounded-full bg-violet-400" style={{ width: `${Math.min(100, (fb.final_labels / fb.min_labels_required) * 100)}%` }} />
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="text-[10px] uppercase text-slate-400">Daily Snapshots Logged</div>
+              <div className="mt-1 font-mono-num text-lg font-black text-white">
+                {fb.snapshot_days} <span className="text-xs text-slate-500">/ {fb.min_dates_required} days</span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div className="h-full rounded-full bg-cyan-400" style={{ width: `${Math.min(100, (fb.snapshot_days / fb.min_dates_required) * 100)}%` }} />
+              </div>
+              <div className="mt-1 text-[10px] text-slate-500">{fb.snapshot_rows.toLocaleString('en-IN')} stock-day rows</div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="text-[10px] uppercase text-slate-400">Brier Score (lower = better)</div>
+              <div className="mt-1 font-mono-num text-lg font-black text-white">{fb.brier_score ?? '—'}</div>
+              <div className="mt-1 text-[10px] text-slate-500">
+                +5D top-signal avg: <span className={tone(fb.fwd_5d.avg_top_pct)}>{pct(fb.fwd_5d.avg_top_pct)}</span> ({fb.fwd_5d.n_top})
+              </div>
+            </div>
+          </div>
+          <p className="mt-2 text-[11px] text-slate-400">{fb.learning_reason}</p>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div>
+              <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Engine Weights &amp; Realized Lift</h4>
+              <table className="mt-2 w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-500">
+                    <th className="py-1.5 pr-2">Engine</th>
+                    <th className="py-1.5 px-2">Weight</th>
+                    <th className="py-1.5 px-2">Hit when bullish</th>
+                    <th className="py-1.5 pl-2 text-right">Lift</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {fb.active_multipliers.map((m) => {
+                    const lift = fb.engine_lift.find((e) => e.engine === m.engine)
+                    return (
+                      <tr key={m.engine}>
+                        <td className="py-1.5 pr-2 text-slate-200">{m.label}</td>
+                        <td className={`py-1.5 px-2 font-mono-num font-bold ${m.multiplier > 1.02 ? 'text-emerald-300' : m.multiplier < 0.98 ? 'text-rose-300' : 'text-slate-300'}`}>
+                          ×{m.multiplier.toFixed(2)}
+                        </td>
+                        <td className="py-1.5 px-2 font-mono-num text-slate-300">
+                          {lift?.hit_when_bullish_pct !== null && lift?.hit_when_bullish_pct !== undefined ? `${lift.hit_when_bullish_pct}% (${lift.n_bullish})` : '—'}
+                        </td>
+                        <td className={`py-1.5 pl-2 text-right font-mono-num ${tone(lift?.lift_pts ?? null)}`}>
+                          {lift?.lift_pts !== null && lift?.lift_pts !== undefined ? `${lift.lift_pts >= 0 ? '+' : ''}${lift.lift_pts} pts` : '—'}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Calibration: Predicted vs Realized</h4>
+              <table className="mt-2 w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-500">
+                    <th className="py-1.5 pr-2">Omni Bucket</th>
+                    <th className="py-1.5 px-2">Count</th>
+                    <th className="py-1.5 px-2">Predicted</th>
+                    <th className="py-1.5 pl-2 text-right">Realized Hit</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {fb.calibration.map((c) => (
+                    <tr key={c.bucket}>
+                      <td className="py-1.5 pr-2 text-slate-200">{c.bucket}</td>
+                      <td className="py-1.5 px-2 font-mono-num text-slate-300">{c.count}</td>
+                      <td className="py-1.5 px-2 font-mono-num text-slate-300">{c.avg_predicted_pct !== null ? `${c.avg_predicted_pct}%` : '—'}</td>
+                      <td className="py-1.5 pl-2 text-right font-mono-num font-bold text-white">{c.realized_hit_pct !== null ? `${c.realized_hit_pct}%` : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

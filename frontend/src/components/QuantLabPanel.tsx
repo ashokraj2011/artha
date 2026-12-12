@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   GitBranch,
   GitCompare,
+  Globe2,
   Globe,
   Layers,
   RefreshCw,
@@ -23,6 +24,7 @@ import { fetchOptionHedgeQuote } from '../api'
 import type { Nifty100QuantLabData, OptionHedgeQuote, PortfolioQuantLabData } from '../types'
 import { FluidDynamicsPanel } from './FluidDynamicsPanel'
 import { LeadLagPanel } from './LeadLagPanel'
+import { GlobalEchoPanel } from './GlobalEchoPanel'
 
 interface QuantLabPanelProps {
   data: PortfolioQuantLabData | null
@@ -34,7 +36,7 @@ interface QuantLabPanelProps {
   onSelectStock: (symbol: string) => void
 }
 
-type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag'
+type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag' | 'echo'
 type StockQuickFilter = 'all' | 'squeeze' | 'high_psr' | 'trending' | 'mean_rev'
 type SortKey = 'quant_score' | 'capped_alloc_pct' | 'psr_pct' | 'sharpe_ann' | 'garch_vol_pct' | 'vol_drag_pct' | 'slip_5l_bps'
 
@@ -208,9 +210,20 @@ export function QuantLabPanel({
                 <GitBranch className="h-3.5 w-3.5" />
                 Who Moves Next?
               </button>
+              <button
+                onClick={() => setScope('echo')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  scope === 'echo'
+                    ? 'border border-sky-400/50 bg-sky-500/20 text-sky-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Globe2 className="h-3.5 w-3.5" />
+                Overnight Echo
+              </button>
             </div>
 
-            {scope !== 'fluid' && scope !== 'leadlag' && (
+            {scope !== 'fluid' && scope !== 'leadlag' && scope !== 'echo' && (
               <button
                 onClick={() => (scope === 'nifty100' ? onRefreshNifty100() : onRefreshPortfolio())}
                 disabled={scope === 'nifty100' ? loadingNifty100 : loading}
@@ -295,6 +308,7 @@ export function QuantLabPanel({
       {/* VIEW D: CROSS-STOCK LEAD-LAG ECHO ENGINE ("WHO MOVES NEXT?")          */}
       {/* ===================================================================== */}
       {scope === 'leadlag' && <LeadLagPanel onSelectStock={onSelectStock} />}
+      {scope === 'echo' && <GlobalEchoPanel onSelectStock={onSelectStock} />}
 
       {/* ===================================================================== */}
       {/* VIEW A: FULL NIFTY 100 MARKET QUANT LAB (100 STOCKS)                  */}

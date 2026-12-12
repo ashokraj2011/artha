@@ -13,6 +13,8 @@ import type {
   Nifty100QuantLabData,
   OmniMlData,
   OptionHedgeQuote,
+  PaperDashboardData,
+  PaperSchedulerStatus,
   PortfolioAuditData,
   PortfolioJob,
   PortfolioQuantLabData,
@@ -409,6 +411,34 @@ export async function fetchAlerts(): Promise<AlertsData> {
   return res.json()
 }
 
+export async function fetchPaperDashboard(): Promise<PaperDashboardData> {
+  const res = await fetch(`${API_BASE}/paper`)
+  if (!res.ok) throw new Error('Failed to load paper trading dashboard')
+  return res.json()
+}
+
+export async function runPaperCycle(): Promise<{ started: boolean; status: PaperSchedulerStatus }> {
+  const res = await fetch(`${API_BASE}/paper/run`, { method: 'POST' })
+  if (!res.ok) throw new Error('Failed to start paper trading cycle')
+  return res.json()
+}
+
+export async function fetchPaperStatus(): Promise<PaperSchedulerStatus> {
+  const res = await fetch(`${API_BASE}/paper/status`)
+  if (!res.ok) throw new Error('Failed to check paper trading status')
+  return res.json()
+}
+
+export async function setPaperAuto(enabled: boolean): Promise<PaperSchedulerStatus> {
+  const res = await fetch(`${API_BASE}/paper/auto`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  })
+  if (!res.ok) throw new Error('Failed to toggle paper auto-pilot')
+  return res.json()
+}
+
 export async function createAlertRuleApi(payload: {
   symbol: string
   rule_type: string
@@ -444,5 +474,77 @@ export async function updateAlertRuleApi(
 export async function deleteAlertRuleApi(ruleId: string): Promise<{ deleted: boolean }> {
   const res = await fetch(`${API_BASE}/alerts/${encodeURIComponent(ruleId)}`, { method: 'DELETE' })
   if (!res.ok) throw new Error('Failed to delete alert rule')
+  return res.json()
+}
+
+export async function fetchGlobalEcho(refresh = false): Promise<import('./types').GlobalEchoData> {
+  const res = await fetch(`${API_BASE}/global-echo${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to compute Global Overnight Echo')
+  return res.json()
+}
+
+export async function fetchCommittee(refresh = false): Promise<import('./types').CommitteeData> {
+  const res = await fetch(`${API_BASE}/committee${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to run Investment Committee review')
+  return res.json()
+}
+
+export async function fetchCoachReport(refresh = false): Promise<import('./types').CoachReport> {
+  const res = await fetch(`${API_BASE}/coach${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to compute Behaviour Coach report')
+  return res.json()
+}
+
+export async function uploadTradebook(rawText: string): Promise<{ rows_parsed: number; rows_added: number; total_trades: number; first_date: string; last_date: string }> {
+  const res = await fetch(`${API_BASE}/coach/tradebook`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw_text: rawText }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Tradebook import failed')
+  }
+  return res.json()
+}
+
+export async function clearTradebook(): Promise<{ cleared: boolean }> {
+  const res = await fetch(`${API_BASE}/coach/clear`, { method: 'POST' })
+  if (!res.ok) throw new Error('Failed to clear tradebook')
+  return res.json()
+}
+
+export async function generateCommitteeMemo(symbol: string, force = false): Promise<import('./types').CommitteeAiMemo> {
+  const res = await fetch(`${API_BASE}/committee/memo/${encodeURIComponent(symbol)}${force ? '?force=true' : ''}`, { method: 'POST' })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'AI memo generation failed')
+  }
+  return res.json()
+}
+
+export async function fetchGoalDashboard(refresh = false): Promise<import('./types').GoalDashboard> {
+  const res = await fetch(`${API_BASE}/goal${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to load Goal Tracker')
+  return res.json()
+}
+
+export async function saveGoalSettings(patch: Partial<import('./types').GoalSettings>): Promise<import('./types').GoalDashboard> {
+  const res = await fetch(`${API_BASE}/goal/settings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  if (!res.ok) throw new Error('Failed to save goal settings')
+  return res.json()
+}
+
+export async function setGoalCheck(week: string, habit: 'alerts' | 'review', done: boolean): Promise<import('./types').GoalDashboard> {
+  const res = await fetch(`${API_BASE}/goal/check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ week, habit, done }),
+  })
+  if (!res.ok) throw new Error('Failed to update checklist')
   return res.json()
 }

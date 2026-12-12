@@ -1,0 +1,838 @@
+"""Automated Paper Trading Arena — every Artha model trades its own virtual ₹10 L book.
+
+Design (honest, zero look-ahead):
+  * Signals are generated AFTER the close from that day's completed data.
+  * Orders fill at the NEXT session's OPEN (+0.125% cost per side ≈ 0.25% round trip).
+  * Exits are evaluated on daily OHLC bars: Stop-Loss first (if a bar touches both stop and
+    target we assume the worse outcome), then Target, then a Time Exit at the close.
+  * Gap guard: if the next open is already below the stop or above the target, the order is
+    cancelled (no edge left) instead of chasing.
+  * Every top-ranked signal (not just the ones with capacity to trade) goes into a Signal
+    Ledger with realized +1/+3/+5/+10/+20 session returns — this is how each model is graded.
+  * A NIFTYBEES buy-and-hold book with the same start date is the benchmark.
+
+Automation: a background scheduler runs one cycle per trading day after 15:45 IST (and a
+catch-up cycle on weekends / after restarts). Each cycle:
+  1. Process every new daily bar since the last cycle (fills, exits, mark-to-market, ledger).
+  2. Refresh Omni-ML, Fluid Dynamics and Lead-Lag engines, generate tomorrow's orders.
+  3. Run the Model Feedback Loop (label matured snapshots, refit/guard adaptive weights).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+import numpy as np
+import pandas as pd
+
+from .cache import get_portfolio_state, save_portfolio_state
+from .model_feedback import (
+    fetch_daily_bars,
+    fit_adaptive_weights,
+    get_model_feedback_report,
+    label_matured_snapshots,
+    realtime_session_date,
+)
+
+logger = logging.getLogger(__name__)
+
+STATE_KEY = "paper_trading_v1"
+IST = timezone(timedelta(hours=5, minutes=30))
+
+START_CAPITAL = 1_000_000.0
+POSITION_SIZE_PCT = 0.10
+MAX_POSITIONS = 10
+MAX_NEW_PER_DAY = 3
+LEDGER_TOP_N = 10
+COST_PER_SIDE = 0.00125
+DEFAULT_MAX_HOLD = 20
+BENCHMARK_SYMBOL = "NIFTYBEES"
+LEDGER_HORIZONS = (1, 3, 5, 10, 20)
+LEDGER_CAP = 9000
+
+STRATEGY_DEFS: list[dict[str, str]] = [
+    {
+        "id": "omni_ml",
+        "name": "Omni-ML Meta-Predictor",
+        "description": "Strong Buy / Accumulate with Omni win-prob ≥ 55% and ≥ 3 agreeing engines; ranked by expected value.",
+    },
+    {
+        "id": "fluid",
+        "name": "Fluid Dynamics",
+        "description": "Venturi Breakout or Laminar Current with Fluid Score ≥ 80.",
+    },
+    {
+        "id": "leadlag",
+        "name": "Lead–Lag Echo",
+        "description": "OOS-verified unpriced followers of today's surging leaders; short 2–6 session holds.",
+    },
+    {
+        "id": "cfa_quality",
+        "name": "CFA Quality + Trend",
+        "description": "CFA Grade A/A+ with Omni ≥ 50%, no downtrend, RSI < 70.",
+    },
+    {
+        "id": "consensus",
+        "name": "Multi-Engine Consensus",
+        "description": "Stocks independently picked by ≥ 2 of the other strategies on the same day.",
+    },
+    {
+        "id": "committee",
+        "name": "Investment Committee",
+        "description": "Chair-approved buys after Bull, Bear, CFA and Risk agents debate; ranked by composite score.",
+    },
+]
+STRATEGY_IDS = [d["id"] for d in STRATEGY_DEFS]
+
+
+def _now_ist() -> datetime:
+    return datetime.now(IST)
+
+
+def _signal_session_date() -> str:
+    """Real-time session a signal belongs to. Orders only fill on bars STRICTLY after this date,
+    so a signal can never be filled at an open that happened before it was generated.
+    (Yahoo .NS daily bars can lag a session; anchoring to wall-clock time prevents leakage.)"""
+    return realtime_session_date()
+
+
+def _new_state() -> dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    return {
+        "version": 1,
+        "created_at": now,
+        "start_capital": START_CAPITAL,
+        "start_date": None,
+        "last_bar_date": None,
+        "last_signal_date": None,
+        "last_cycle_at": None,
+        "last_cycle_ist_date": None,
+        "cycle_log": [],
+        "strategies": {
+            d["id"]: {
+                "id": d["id"],
+                "name": d["name"],
+                "description": d["description"],
+                "cash": START_CAPITAL,
+                "positions": [],
+                "pending": [],
+                "closed": [],
+                "cancelled_count": 0,
+                "equity_curve": [],
+            }
+            for d in STRATEGY_DEFS
+        },
+        "benchmark": {"symbol": BENCHMARK_SYMBOL, "units": 0.0, "start_price": None, "equity_curve": []},
+        "ledger": [],
+    }
+
+
+def _load_state() -> Optional[dict[str, Any]]:
+    st = get_portfolio_state(STATE_KEY)
+    if not (isinstance(st, dict) and st.get("strategies")):
+        return None
+    # Migrate: bots added after the arena started join with a fresh book from the last processed session
+    for d in STRATEGY_DEFS:
+        if d["id"] not in st["strategies"]:
+            start_pt = [{"date": st["last_bar_date"], "equity": START_CAPITAL}] if st.get("last_bar_date") else []
+            st["strategies"][d["id"]] = {
+                "id": d["id"],
+                "name": d["name"],
+                "description": d["description"],
+                "cash": START_CAPITAL,
+                "positions": [],
+                "pending": [],
+                "closed": [],
+                "cancelled_count": 0,
+                "equity_curve": start_pt,
+                "joined_date": st.get("last_bar_date"),
+            }
+    return st
+
+
+def _bar(bars: dict[str, Any], sym: str, d: str) -> Optional[tuple[float, float, float, float]]:
+    df = bars.get(sym)
+    if df is None:
+        return None
+    try:
+        row = df.loc[pd.Timestamp(d)]
+    except KeyError:
+        return None
+    if hasattr(row, "ndim") and getattr(row, "ndim", 1) > 1:
+        row = row.iloc[-1]
+    o, h, lo, c = float(row["Open"]), float(row["High"]), float(row["Low"]), float(row["Close"])
+    if not all(math.isfinite(v) and v > 0 for v in (o, h, lo, c)):
+        return None
+    return o, max(h, o, c), min(lo, o, c), c
+
+
+def _levels(price: float, sl: Any, tgt: Any) -> tuple[float, float]:
+    try:
+        sl_f = float(sl)
+    except (TypeError, ValueError):
+        sl_f = 0.0
+    try:
+        tgt_f = float(tgt)
+    except (TypeError, ValueError):
+        tgt_f = 0.0
+    if not (price * 0.88 <= sl_f < price * 0.995):
+        sl_f = price * 0.95
+    if not (price * 1.01 < tgt_f <= price * 1.30):
+        tgt_f = price * 1.08
+    return round(sl_f, 2), round(tgt_f, 2)
+
+
+# ---------------------------------------------------------------------------
+# Bar processing: fills, exits, mark-to-market, ledger
+# ---------------------------------------------------------------------------
+
+def _fill_pending(strat: dict[str, Any], d: str, bars: dict[str, Any]) -> None:
+    keep: list[dict[str, Any]] = []
+    for o in strat["pending"]:
+        if o["signal_date"] >= d:
+            keep.append(o)
+            continue
+        bar = _bar(bars, o["symbol"], d)
+        if bar is None:
+            o["wait_days"] = int(o.get("wait_days", 0)) + 1
+            if o["wait_days"] >= 3:
+                strat["cancelled_count"] = int(strat.get("cancelled_count", 0)) + 1
+            else:
+                keep.append(o)
+            continue
+        open_p = bar[0]
+        held = {p["symbol"] for p in strat["positions"]}
+        if (
+            open_p <= o["stop_loss"]
+            or open_p >= o["target"]
+            or len(strat["positions"]) >= MAX_POSITIONS
+            or o["symbol"] in held
+        ):
+            strat["cancelled_count"] = int(strat.get("cancelled_count", 0)) + 1
+            continue
+        alloc = min(START_CAPITAL * POSITION_SIZE_PCT, strat["cash"])
+        cost_ps = open_p * (1.0 + COST_PER_SIDE)
+        qty = int(alloc // cost_ps)
+        if qty < 1:
+            strat["cancelled_count"] = int(strat.get("cancelled_count", 0)) + 1
+            continue
+        strat["cash"] -= qty * cost_ps
+        strat["positions"].append({
+            "id": f"pos-{uuid.uuid4().hex[:8]}",
+            "symbol": o["symbol"],
+            "sector": o.get("sector", ""),
+            "signal_date": o["signal_date"],
+            "entry_date": d,
+            "entry_price": round(open_p, 2),
+            "cost_per_share": round(cost_ps, 4),
+            "qty": qty,
+            "stop_loss": o["stop_loss"],
+            "target": o["target"],
+            "max_hold": int(o.get("max_hold", DEFAULT_MAX_HOLD)),
+            "days_held": 0,
+            "last_price": round(open_p, 2),
+            "score": o.get("score"),
+            "note": o.get("note", ""),
+        })
+    strat["pending"] = keep
+
+
+def _check_exits(strat: dict[str, Any], d: str, bars: dict[str, Any]) -> None:
+    still_open: list[dict[str, Any]] = []
+    for p in strat["positions"]:
+        bar = _bar(bars, p["symbol"], d)
+        if bar is None:
+            still_open.append(p)
+            continue
+        o, h, lo, c = bar
+        p["days_held"] = int(p.get("days_held", 0)) + 1
+        exit_px: Optional[float] = None
+        reason = ""
+        if lo <= p["stop_loss"]:
+            exit_px = o if o < p["stop_loss"] else p["stop_loss"]
+            reason = "Stop-Loss"
+        elif h >= p["target"]:
+            exit_px = o if o > p["target"] else p["target"]
+            reason = "Target"
+        elif p["days_held"] >= p["max_hold"]:
+            exit_px = c
+            reason = "Time Exit"
+
+        if exit_px is None:
+            p["last_price"] = round(c, 2)
+            still_open.append(p)
+            continue
+
+        proceeds = p["qty"] * exit_px * (1.0 - COST_PER_SIDE)
+        invested = p["qty"] * p["cost_per_share"]
+        pnl = proceeds - invested
+        strat["cash"] += proceeds
+        strat["closed"].append({
+            **{k: p[k] for k in ("id", "symbol", "sector", "signal_date", "entry_date", "entry_price", "qty", "stop_loss", "target", "score", "note")},
+            "exit_date": d,
+            "exit_price": round(exit_px, 2),
+            "reason": reason,
+            "days_held": p["days_held"],
+            "pnl": round(pnl, 2),
+            "ret_pct": round((pnl / invested) * 100.0, 2) if invested > 0 else 0.0,
+        })
+    strat["positions"] = still_open
+
+
+def _equity(strat: dict[str, Any]) -> float:
+    return float(strat["cash"] + sum(p["qty"] * p["last_price"] for p in strat["positions"]))
+
+
+def _update_ledger(state: dict[str, Any], d: str, bars: dict[str, Any]) -> None:
+    for rec in state["ledger"]:
+        if rec.get("final") or rec["signal_date"] >= d:
+            continue
+        bar = _bar(bars, rec["symbol"], d)
+        if bar is None:
+            continue
+        o, _, _, c = bar
+        if rec.get("entry_price") is None:
+            rec["entry_price"] = round(o, 2)
+            rec["entry_date"] = d
+            rec["bars"] = 0
+        rec["bars"] = int(rec.get("bars", 0)) + 1
+        ret = (c / rec["entry_price"] - 1.0) * 100.0
+        for hz in LEDGER_HORIZONS:
+            if rec["bars"] == hz:
+                rec["fwd"][str(hz)] = round(ret, 2)
+        if rec["bars"] >= max(LEDGER_HORIZONS):
+            rec["final"] = True
+
+
+def _process_new_bars(state: dict[str, Any], bars: dict[str, Any], calendar: list[str]) -> list[str]:
+    last = state["last_bar_date"]
+    new_dates = [d for d in calendar if last is None or d > last]
+    bench = state["benchmark"]
+    for d in new_dates:
+        for sid in STRATEGY_IDS:
+            strat = state["strategies"][sid]
+            _fill_pending(strat, d, bars)
+            _check_exits(strat, d, bars)
+            strat["equity_curve"].append({"date": d, "equity": round(_equity(strat), 2)})
+        bbar = _bar(bars, BENCHMARK_SYMBOL, d)
+        if bbar is not None:
+            if not bench.get("units"):
+                bench["units"] = START_CAPITAL * (1.0 - COST_PER_SIDE) / bbar[0]
+                bench["start_price"] = round(bbar[0], 2)
+            bench["equity_curve"].append({"date": d, "equity": round(bench["units"] * bbar[3], 2)})
+        _update_ledger(state, d, bars)
+        state["last_bar_date"] = d
+    return new_dates
+
+
+# ---------------------------------------------------------------------------
+# Signal generation from live Artha engines
+# ---------------------------------------------------------------------------
+
+def _candidate(sym: str, price: float, score: float, sl: Any, tgt: Any, note: str, sector: str = "", max_hold: int = DEFAULT_MAX_HOLD) -> dict[str, Any]:
+    stop, target = _levels(float(price), sl, tgt)
+    return {
+        "symbol": sym.upper(),
+        "ref_price": round(float(price), 2),
+        "score": round(float(score), 1),
+        "stop_loss": stop,
+        "target": target,
+        "note": note,
+        "sector": sector,
+        "max_hold": int(max_hold),
+    }
+
+
+def _build_candidates() -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
+    from .fluid_dynamics import compute_fluid_dynamics
+    from .lead_lag import compute_lead_lag_radar
+    from .omni_ml import compute_omni_ml_predictions
+
+    meta: dict[str, Any] = {}
+    omni = compute_omni_ml_predictions(force_refresh=True)
+    omni_items = omni.get("items") or []
+    omni_map = {x["symbol"]: x for x in omni_items}
+    meta["omni_as_of"] = (omni.get("summary") or {}).get("live_candle_as_of")
+
+    try:
+        fluid = compute_fluid_dynamics(force_refresh=True)
+    except Exception as exc:
+        logger.warning("Paper trading: fluid refresh failed: %s", exc)
+        fluid = get_portfolio_state("fluid_dynamics_v1") or {}
+    try:
+        leadlag = compute_lead_lag_radar(force_refresh=True)
+    except Exception as exc:
+        logger.warning("Paper trading: lead-lag refresh failed: %s", exc)
+        leadlag = get_portfolio_state("lead_lag_echo_v1") or {}
+    try:
+        from .global_echo import compute_global_echo
+
+        compute_global_echo(force_refresh=True)
+    except Exception as exc:
+        logger.warning("Paper trading: global echo refresh failed: %s", exc)
+
+    cands: dict[str, list[dict[str, Any]]] = {sid: [] for sid in STRATEGY_IDS}
+
+    # 1. Omni-ML
+    for x in omni_items:
+        if (
+            x.get("action_verdict") in ("Strong Buy", "Accumulate", "Buy on Pullback")
+            and float(x.get("omni_win_prob_pct") or 0) >= 55.0
+            and int(x.get("engines_agreeing") or 0) >= 3
+            and x.get("setup_type") != "Downtrend"
+        ):
+            cands["omni_ml"].append(_candidate(
+                x["symbol"], x["price"], float(x.get("omni_ev_pct") or 0) * 10 + float(x["omni_win_prob_pct"]),
+                x.get("stop_loss"), x.get("target_price"),
+                f"Omni {x['omni_win_prob_pct']}% · {x.get('engines_agreeing')}/7 engines · {x['action_verdict']}",
+                x.get("sector", ""),
+            ))
+
+    # 2. Fluid Dynamics
+    for s in fluid.get("stocks") or []:
+        if s.get("fluid_verdict") in ("Venturi Breakout", "Laminar Current") and float(s.get("fluid_score") or 0) >= 80.0:
+            om = omni_map.get(s["symbol"], {})
+            cands["fluid"].append(_candidate(
+                s["symbol"], s["price"], float(s["fluid_score"]),
+                om.get("stop_loss"), om.get("target_price"),
+                f"{s['fluid_verdict']} · Fluid {s['fluid_score']:.0f} · Pe {s['peclet']:+.2f} · Re {s['reynolds']}",
+                s.get("sector", ""),
+            ))
+
+    # 3. Lead-Lag Echo (short holds)
+    seen: set[str] = set()
+    for e in leadlag.get("live_dominoes") or []:
+        fol = e["follower"]
+        if not (e.get("unpriced_now") and e.get("oos_verified") and float(e.get("echo_score") or 0) >= 60.0) or fol in seen:
+            continue
+        seen.add(fol)
+        px = float(e["follower_price"])
+        cands["leadlag"].append(_candidate(
+            fol, px, float(e["echo_score"]), px * 0.965, px * 1.045,
+            f"{e['leader']} {e['leader_chg_1d_pct']:+.1f}% → +{e['best_lag_days']}d echo · {e['win_rate_pct']}% win · t={e['t_stat']}",
+            e.get("follower_sector", ""),
+            max_hold=min(6, int(e.get("best_lag_days") or 3) + 2),
+        ))
+
+    # 4. CFA Quality + Trend
+    for x in omni_items:
+        if (
+            x.get("cfa_grade") in ("A", "A+")
+            and float(x.get("omni_win_prob_pct") or 0) >= 50.0
+            and x.get("setup_type") != "Downtrend"
+            and float(x.get("rsi14") or 50) < 70.0
+        ):
+            cands["cfa_quality"].append(_candidate(
+                x["symbol"], x["price"], float(x["omni_win_prob_pct"]) + (5.0 if x["cfa_grade"] == "A+" else 0.0),
+                x.get("stop_loss"), x.get("target_price"),
+                f"CFA {x['cfa_grade']} · Omni {x['omni_win_prob_pct']}% · {x.get('setup_type')}",
+                x.get("sector", ""),
+            ))
+
+    for sid in ("omni_ml", "fluid", "leadlag", "cfa_quality"):
+        cands[sid].sort(key=lambda c: c["score"], reverse=True)
+
+    # 5. Consensus (picked by >= 2 strategies within their top 15)
+    votes: dict[str, list[str]] = {}
+    for sid in ("omni_ml", "fluid", "leadlag", "cfa_quality"):
+        for c in cands[sid][:15]:
+            votes.setdefault(c["symbol"], []).append(sid)
+    for sym, sids in votes.items():
+        if len(sids) < 2:
+            continue
+        base = next(c for c in cands[sids[0]] if c["symbol"] == sym)
+        om = omni_map.get(sym, {})
+        cands["consensus"].append(_candidate(
+            sym, base["ref_price"], len(sids) * 25.0 + float(om.get("omni_win_prob_pct") or 0),
+            om.get("stop_loss", base["stop_loss"]), om.get("target_price", base["target"]),
+            f"Picked by {len(sids)} models: {', '.join(sids)}",
+            base.get("sector", ""),
+        ))
+    cands["consensus"].sort(key=lambda c: c["score"], reverse=True)
+
+    # 6. Investment Committee (Chair-approved buys)
+    try:
+        from .committee import run_committee_review
+
+        review = run_committee_review(force_refresh=True, record_votes=True)
+        for r in (review.get("new_ideas") or []) + (review.get("holdings") or []):
+            if r["verdict"] in ("Approve Buy", "Add More") and r.get("price"):
+                cands["committee"].append(_candidate(
+                    r["symbol"], r["price"], r["composite"], r.get("stop_loss"), r.get("target_price"),
+                    f"Committee {r['verdict']} · composite {r['composite']:.0f}" + (f" · {r['dissent'][0]}" if r.get("dissent") else ""),
+                    r.get("sector", ""),
+                ))
+        cands["committee"].sort(key=lambda c: c["score"], reverse=True)
+    except Exception as exc:
+        logger.warning("Paper trading: committee review failed: %s", exc)
+
+    meta["counts"] = {sid: len(v) for sid, v in cands.items()}
+    return cands, meta
+
+
+def _queue_orders(state: dict[str, Any], cands: dict[str, list[dict[str, Any]]], signal_date: str) -> dict[str, int]:
+    queued: dict[str, int] = {}
+    for sid in STRATEGY_IDS:
+        strat = state["strategies"][sid]
+        busy = {p["symbol"] for p in strat["positions"]} | {o["symbol"] for o in strat["pending"]}
+        slots = max(0, MAX_POSITIONS - len(strat["positions"]) - len(strat["pending"]))
+        n_new = 0
+        for c in cands.get(sid, []):
+            if n_new >= min(MAX_NEW_PER_DAY, slots):
+                break
+            if c["symbol"] in busy:
+                continue
+            strat["pending"].append({**c, "id": f"ord-{uuid.uuid4().hex[:8]}", "signal_date": signal_date, "wait_days": 0})
+            busy.add(c["symbol"])
+            n_new += 1
+        queued[sid] = n_new
+
+        for rank, c in enumerate(cands.get(sid, [])[:LEDGER_TOP_N], start=1):
+            state["ledger"].append({
+                "id": f"sig-{uuid.uuid4().hex[:8]}",
+                "strategy": sid,
+                "signal_date": signal_date,
+                "symbol": c["symbol"],
+                "rank": rank,
+                "score": c["score"],
+                "ref_price": c["ref_price"],
+                "note": c["note"],
+                "entry_date": None,
+                "entry_price": None,
+                "bars": 0,
+                "fwd": {},
+                "final": False,
+            })
+    if len(state["ledger"]) > LEDGER_CAP:
+        state["ledger"] = state["ledger"][-LEDGER_CAP:]
+    return queued
+
+
+# ---------------------------------------------------------------------------
+# Cycle orchestration + scheduler
+# ---------------------------------------------------------------------------
+
+class PaperTradingScheduler:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+        self.status: dict[str, Any] = {
+            "running": False,
+            "stage": "idle",
+            "trigger": None,
+            "started_at": None,
+            "finished_at": None,
+            "error": None,
+            "last_result": None,
+            "auto_enabled": True,
+        }
+
+    # -- scheduling ---------------------------------------------------------
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="paper-trading-scheduler")
+        self._thread.start()
+
+    def _loop(self) -> None:
+        time.sleep(25)
+        while True:
+            try:
+                if self.status.get("auto_enabled", True) and self.should_run():
+                    self.run_cycle(trigger="auto")
+            except Exception as exc:
+                logger.exception("Paper trading scheduler error: %s", exc)
+            time.sleep(300)
+
+    def should_run(self) -> bool:
+        st = _load_state()
+        now = _now_ist()
+        if st is None:
+            return True
+        if st.get("last_cycle_ist_date") == now.date().isoformat():
+            return False
+        if now.weekday() >= 5:
+            return True
+        minutes = now.hour * 60 + now.minute
+        return minutes >= 15 * 60 + 45 or minutes < 9 * 60
+
+    def next_run_hint(self) -> str:
+        now = _now_ist()
+        st = _load_state()
+        if st and st.get("last_cycle_ist_date") == now.date().isoformat():
+            nxt = now + timedelta(days=1)
+            while nxt.weekday() >= 5:
+                nxt += timedelta(days=1)
+            return f"{nxt.strftime('%a %d %b')} 15:45 IST"
+        if now.weekday() < 5 and (9 * 60) <= now.hour * 60 + now.minute < (15 * 60 + 45):
+            return f"Today {now.strftime('%d %b')} 15:45 IST"
+        return "Within 5 minutes"
+
+    # -- cycle --------------------------------------------------------------
+    def trigger_async(self, trigger: str = "manual") -> dict[str, Any]:
+        if self.status["running"]:
+            return {"started": False, "status": self.status}
+        threading.Thread(target=self.run_cycle, kwargs={"trigger": trigger}, daemon=True).start()
+        time.sleep(0.2)
+        return {"started": True, "status": self.status}
+
+    def _stage(self, stage: str) -> None:
+        self.status["stage"] = stage
+
+    def run_cycle(self, trigger: str = "manual") -> dict[str, Any]:
+        if not self._lock.acquire(blocking=False):
+            return {"skipped": True, "reason": "cycle already running"}
+        t0 = time.time()
+        self.status.update({
+            "running": True,
+            "stage": "loading",
+            "trigger": trigger,
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "finished_at": None,
+            "error": None,
+        })
+        result: dict[str, Any] = {"trigger": trigger}
+        try:
+            state = _load_state() or _new_state()
+
+            # 1. Daily bars for everything we need to evaluate
+            self._stage("bars")
+            syms = {BENCHMARK_SYMBOL}
+            for sid in STRATEGY_IDS:
+                strat = state["strategies"][sid]
+                syms |= {p["symbol"] for p in strat["positions"]}
+                syms |= {o["symbol"] for o in strat["pending"]}
+            syms |= {r["symbol"] for r in state["ledger"] if not r.get("final")}
+            bars = fetch_daily_bars(sorted(syms), period="3mo")
+            bdf = bars.get(BENCHMARK_SYMBOL)
+            calendar = [str(ix.date()) for ix in bdf.index] if bdf is not None else []
+            latest = calendar[-1] if calendar else None
+
+            # 2. Process new sessions (or initialise the arena on first run)
+            self._stage("process_bars")
+            if state["last_bar_date"] is None:
+                if latest:
+                    state["last_bar_date"] = latest
+                    state["start_date"] = latest
+                    for sid in STRATEGY_IDS:
+                        state["strategies"][sid]["equity_curve"] = [{"date": latest, "equity": START_CAPITAL}]
+                    state["benchmark"]["equity_curve"] = [{"date": latest, "equity": START_CAPITAL}]
+                processed: list[str] = []
+            else:
+                processed = _process_new_bars(state, bars, calendar)
+            result["sessions_processed"] = processed
+
+            # 3. New signals once per real-time session (never fillable at a past open)
+            self._stage("signals")
+            sig_date = _signal_session_date()
+            if latest and (state["last_signal_date"] is None or sig_date > state["last_signal_date"]):
+                cands, meta = _build_candidates()
+                result["orders_queued"] = _queue_orders(state, cands, sig_date)
+                result["candidate_counts"] = meta.get("counts")
+                result["signal_date"] = sig_date
+                state["last_signal_date"] = sig_date
+            else:
+                result["orders_queued"] = {}
+
+            # 4. Self-learning feedback loop
+            self._stage("feedback")
+            try:
+                result["labeling"] = label_matured_snapshots()
+                fit = fit_adaptive_weights()
+                result["learning_status"] = fit.get("status")
+                from .committee import grade_committee_votes
+
+                result["committee_grading"] = grade_committee_votes()
+                from .committee import auto_generate_ai_memos
+
+                result["ai_memos"] = auto_generate_ai_memos(limit=12)
+                from .goal_tracker import update_goal_tracker
+
+                result["goal_tracker"] = update_goal_tracker()
+            except Exception as exc:
+                logger.warning("Model feedback step failed: %s", exc)
+                result["feedback_error"] = str(exc)
+
+            now_utc = datetime.now(timezone.utc).isoformat()
+            state["last_cycle_at"] = now_utc
+            state["last_cycle_ist_date"] = _now_ist().date().isoformat()
+            result["elapsed_seconds"] = round(time.time() - t0, 1)
+            result["finished_at"] = now_utc
+            result["market_date"] = latest
+            state["cycle_log"] = ([result] + list(state.get("cycle_log") or []))[:40]
+            save_portfolio_state(STATE_KEY, state)
+
+            self.status["last_result"] = result
+            return result
+        except Exception as exc:
+            logger.exception("Paper trading cycle failed: %s", exc)
+            self.status["error"] = str(exc)
+            return {"error": str(exc)}
+        finally:
+            self.status["running"] = False
+            self.status["stage"] = "idle"
+            self.status["finished_at"] = datetime.now(timezone.utc).isoformat()
+            self._lock.release()
+
+    def reset(self) -> dict[str, Any]:
+        with self._lock:
+            save_portfolio_state(STATE_KEY, _new_state())
+        return {"reset": True}
+
+
+paper_scheduler = PaperTradingScheduler()
+
+
+# ---------------------------------------------------------------------------
+# Dashboard / scorecard
+# ---------------------------------------------------------------------------
+
+def _max_drawdown(curve: list[dict[str, Any]]) -> float:
+    peak = -1.0
+    mdd = 0.0
+    for pt in curve:
+        eq = float(pt["equity"])
+        peak = max(peak, eq)
+        if peak > 0:
+            mdd = min(mdd, (eq / peak - 1.0) * 100.0)
+    return round(mdd, 2)
+
+
+def _sharpe(curve: list[dict[str, Any]]) -> Optional[float]:
+    if len(curve) < 15:
+        return None
+    eq = np.array([float(p["equity"]) for p in curve])
+    r = np.diff(eq) / eq[:-1]
+    if np.std(r) <= 0:
+        return None
+    return round(float(np.mean(r) / np.std(r, ddof=1) * math.sqrt(252)), 2)
+
+
+def _ledger_stats(ledger: list[dict[str, Any]], sid: str) -> dict[str, Any]:
+    recs = [r for r in ledger if r["strategy"] == sid]
+    out: dict[str, Any] = {"signals": len(recs), "filled": sum(1 for r in recs if r.get("entry_price") is not None)}
+    for hz in LEDGER_HORIZONS:
+        vals = [r["fwd"][str(hz)] for r in recs if str(hz) in r["fwd"]]
+        out[f"n_{hz}d"] = len(vals)
+        out[f"avg_{hz}d"] = round(float(np.mean(vals)), 2) if vals else None
+        out[f"hit_{hz}d"] = round(float(np.mean([v > 0 for v in vals])) * 100.0, 1) if vals else None
+    return out
+
+
+def get_paper_dashboard() -> dict[str, Any]:
+    state = _load_state()
+    sched = {**paper_scheduler.status, "next_run": paper_scheduler.next_run_hint()}
+    if state is None:
+        return {"initialized": False, "scheduler": sched, "feedback": get_model_feedback_report()}
+
+    bench = state["benchmark"]
+    bench_curve = bench.get("equity_curve") or []
+    bench_eq = float(bench_curve[-1]["equity"]) if bench_curve else START_CAPITAL
+    bench_ret = round((bench_eq / START_CAPITAL - 1.0) * 100.0, 2)
+
+    strategies_out = []
+    for d in STRATEGY_DEFS:
+        s = state["strategies"][d["id"]]
+        closed = s["closed"]
+        wins = [t for t in closed if t["pnl"] > 0]
+        losses = [t for t in closed if t["pnl"] <= 0]
+        gp = sum(t["pnl"] for t in wins)
+        gl = -sum(t["pnl"] for t in losses)
+        eq = _equity(s)
+        unreal = sum(p["qty"] * (p["last_price"] - p["cost_per_share"]) for p in s["positions"])
+        total_ret = round((eq / START_CAPITAL - 1.0) * 100.0, 2)
+        strategies_out.append({
+            "id": d["id"],
+            "name": d["name"],
+            "description": d["description"],
+            "equity": round(eq, 2),
+            "cash": round(s["cash"], 2),
+            "total_return_pct": total_ret,
+            "alpha_vs_nifty_pct": round(total_ret - bench_ret, 2),
+            "realized_pnl": round(sum(t["pnl"] for t in closed), 2),
+            "unrealized_pnl": round(unreal, 2),
+            "trades_closed": len(closed),
+            "win_rate_pct": round(len(wins) / len(closed) * 100.0, 1) if closed else None,
+            "avg_trade_ret_pct": round(float(np.mean([t["ret_pct"] for t in closed])), 2) if closed else None,
+            "profit_factor": round(gp / gl, 2) if gl > 0 else (None if not closed else 99.0),
+            "max_drawdown_pct": _max_drawdown(s["equity_curve"]),
+            "sharpe": _sharpe(s["equity_curve"]),
+            "open_positions": len(s["positions"]),
+            "pending_orders": len(s["pending"]),
+            "cancelled_orders": int(s.get("cancelled_count", 0)),
+            "exit_reasons": {r: sum(1 for t in closed if t["reason"] == r) for r in ("Target", "Stop-Loss", "Time Exit")},
+            "signal_quality": _ledger_stats(state["ledger"], d["id"]),
+            "equity_curve": s["equity_curve"][-260:],
+        })
+
+    # Leader: highest equity once there is real activity; before that, best early signal quality
+    active = [x for x in strategies_out if x["trades_closed"] > 0 or x["open_positions"] > 0]
+    if active:
+        leader = max(active, key=lambda x: x["total_return_pct"])
+        leader_basis = "Highest paper equity"
+    else:
+        scored = [x for x in strategies_out if x["signal_quality"].get("avg_5d") is not None]
+        leader = max(scored, key=lambda x: x["signal_quality"]["avg_5d"]) if scored else None
+        leader_basis = "Best +5D signal return" if leader else None
+
+    positions = []
+    pending = []
+    closed_recent = []
+    for d in STRATEGY_DEFS:
+        s = state["strategies"][d["id"]]
+        for p in s["positions"]:
+            positions.append({
+                "strategy": d["id"],
+                "strategy_name": d["name"],
+                **{k: p[k] for k in ("symbol", "sector", "entry_date", "entry_price", "qty", "stop_loss", "target", "days_held", "max_hold", "last_price", "note")},
+                "unrealized_pct": round((p["last_price"] / p["cost_per_share"] - 1.0) * 100.0, 2),
+                "unrealized_pnl": round(p["qty"] * (p["last_price"] - p["cost_per_share"]), 2),
+            })
+        for o in s["pending"]:
+            pending.append({
+                "strategy": d["id"],
+                "strategy_name": d["name"],
+                **{k: o.get(k) for k in ("symbol", "signal_date", "ref_price", "stop_loss", "target", "score", "note", "max_hold")},
+            })
+        for t in s["closed"]:
+            closed_recent.append({"strategy": d["id"], "strategy_name": d["name"], **t})
+    closed_recent.sort(key=lambda t: (t["exit_date"], t["symbol"]), reverse=True)
+
+    return {
+        "initialized": True,
+        "start_date": state.get("start_date"),
+        "start_capital": START_CAPITAL,
+        "last_bar_date": state.get("last_bar_date"),
+        "last_signal_date": state.get("last_signal_date"),
+        "last_cycle_at": state.get("last_cycle_at"),
+        "sessions_live": max(0, len(bench_curve) - 1),
+        "rules": {
+            "position_size_pct": POSITION_SIZE_PCT * 100,
+            "max_positions": MAX_POSITIONS,
+            "max_new_per_day": MAX_NEW_PER_DAY,
+            "cost_round_trip_pct": COST_PER_SIDE * 200,
+            "fill": "Next session open",
+            "default_max_hold": DEFAULT_MAX_HOLD,
+        },
+        "scheduler": sched,
+        "benchmark": {
+            "symbol": BENCHMARK_SYMBOL,
+            "equity": round(bench_eq, 2),
+            "total_return_pct": bench_ret,
+            "max_drawdown_pct": _max_drawdown(bench_curve),
+            "equity_curve": bench_curve[-260:],
+        },
+        "leader": {"id": leader["id"], "name": leader["name"], "basis": leader_basis} if leader else None,
+        "strategies": strategies_out,
+        "positions": positions,
+        "pending": pending,
+        "closed_recent": closed_recent[:60],
+        "cycle_log": (state.get("cycle_log") or [])[:12],
+        "feedback": get_model_feedback_report(),
+    }

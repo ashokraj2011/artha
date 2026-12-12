@@ -1886,7 +1886,7 @@ export interface AlertRuleItem {
 
 export interface TriggeredAlertItem {
   id: string
-  source: 'custom_rule' | 'watchlist' | 'fluid_dynamics' | 'portfolio_guard'
+  source: 'custom_rule' | 'watchlist' | 'fluid_dynamics' | 'portfolio_guard' | 'global_echo' | 'committee'
   symbol: string
   severity: 'critical' | 'opportunity' | 'info'
   title: string
@@ -2006,4 +2006,426 @@ export interface LeadLagRadarData {
     price: number
     chg_1d_pct: number
   }>
+}
+
+export interface PaperSchedulerStatus {
+  running: boolean
+  stage: string
+  trigger: string | null
+  started_at: string | null
+  finished_at: string | null
+  error: string | null
+  last_result: Record<string, unknown> | null
+  auto_enabled: boolean
+  next_run: string
+}
+
+export interface PaperEquityPoint {
+  date: string
+  equity: number
+}
+
+export interface PaperSignalQuality {
+  signals: number
+  filled: number
+  [key: string]: number | null
+}
+
+export interface PaperStrategyStats {
+  id: string
+  name: string
+  description: string
+  equity: number
+  cash: number
+  total_return_pct: number
+  alpha_vs_nifty_pct: number
+  realized_pnl: number
+  unrealized_pnl: number
+  trades_closed: number
+  win_rate_pct: number | null
+  avg_trade_ret_pct: number | null
+  profit_factor: number | null
+  max_drawdown_pct: number
+  sharpe: number | null
+  open_positions: number
+  pending_orders: number
+  cancelled_orders: number
+  exit_reasons: Record<string, number>
+  signal_quality: PaperSignalQuality
+  equity_curve: PaperEquityPoint[]
+}
+
+export interface PaperPosition {
+  strategy: string
+  strategy_name: string
+  symbol: string
+  sector: string
+  entry_date: string
+  entry_price: number
+  qty: number
+  stop_loss: number
+  target: number
+  days_held: number
+  max_hold: number
+  last_price: number
+  note: string
+  unrealized_pct: number
+  unrealized_pnl: number
+}
+
+export interface PaperPendingOrder {
+  strategy: string
+  strategy_name: string
+  symbol: string
+  signal_date: string
+  ref_price: number
+  stop_loss: number
+  target: number
+  score: number
+  note: string
+  max_hold: number
+}
+
+export interface PaperClosedTrade {
+  strategy: string
+  strategy_name: string
+  symbol: string
+  entry_date: string
+  entry_price: number
+  exit_date: string
+  exit_price: number
+  reason: string
+  days_held: number
+  qty: number
+  pnl: number
+  ret_pct: number
+  note: string
+}
+
+export interface ModelFeedbackReport {
+  snapshot_days: number
+  snapshot_rows: number
+  labeled_rows: number
+  final_labels: number
+  min_labels_required: number
+  min_dates_required: number
+  label_definition: string
+  brier_score: number | null
+  calibration: Array<{ bucket: string; count: number; avg_predicted_pct: number | null; realized_hit_pct: number | null }>
+  fwd_5d: { n: number; avg_all_pct: number | null; n_top: number; avg_top_pct: number | null; hit_top_pct: number | null }
+  fwd_10d: { n: number; avg_all_pct: number | null; n_top: number; avg_top_pct: number | null; hit_top_pct: number | null }
+  engine_lift: Array<{
+    engine: string
+    label: string
+    n_bullish: number
+    hit_when_bullish_pct: number | null
+    hit_otherwise_pct: number | null
+    lift_pts: number | null
+  }>
+  active_multipliers: Array<{ engine: string; label: string; multiplier: number }>
+  learning_status: string
+  learning_reason: string
+  weights_version: number
+  weights_adopted: boolean
+  last_candidate: Record<string, unknown> | null
+  history: Array<Record<string, unknown>>
+}
+
+export interface PaperDashboardData {
+  initialized: boolean
+  start_date?: string | null
+  start_capital?: number
+  last_bar_date?: string | null
+  last_signal_date?: string | null
+  last_cycle_at?: string | null
+  sessions_live?: number
+  rules?: {
+    position_size_pct: number
+    max_positions: number
+    max_new_per_day: number
+    cost_round_trip_pct: number
+    fill: string
+    default_max_hold: number
+  }
+  scheduler: PaperSchedulerStatus
+  benchmark?: {
+    symbol: string
+    equity: number
+    total_return_pct: number
+    max_drawdown_pct: number
+    equity_curve: PaperEquityPoint[]
+  }
+  leader?: { id: string; name: string; basis: string | null } | null
+  strategies?: PaperStrategyStats[]
+  positions?: PaperPosition[]
+  pending?: PaperPendingOrder[]
+  closed_recent?: PaperClosedTrade[]
+  cycle_log?: Array<Record<string, unknown>>
+  feedback: ModelFeedbackReport
+}
+
+export interface EchoStockRow {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  last_close: number
+  last_bar_date: string
+  predicted_gap_pct: number
+  drivers_explain: Array<{ driver: string; name: string; contrib_pct: number }>
+  oos_sign_hit_pct: number | null
+  oos_corr: number
+  gap_continuation_up_pct: number | null
+  gap_continuation_down_pct: number | null
+  avg_abs_gap_pct: number
+}
+
+export interface EchoLink {
+  driver: string
+  driver_name: string
+  driver_group: string
+  symbol: string
+  sector: string
+  owned: boolean
+  corr: number
+  t_stat: number
+  beta: number
+  corr_y1: number
+  corr_y2: number
+  live_driver_move_pct: number
+  live_implied_gap_pct: number
+}
+
+export interface EchoDriverRow {
+  driver: string
+  name: string
+  group: string
+  move_pct: number
+  z: number
+  as_of: string
+  last: number
+  links_count: number
+  top_links: EchoLink[]
+}
+
+export interface GlobalEchoData {
+  updated_at: string
+  elapsed_seconds: number
+  last_nse_session: string
+  sessions_modeled: number
+  drivers_count: number
+  stocks_modeled: number
+  model_quality: {
+    median_oos_sign_hit_pct: number | null
+    median_oos_corr: number | null
+    reliable_stocks: number
+    note: string
+  }
+  drivers: EchoDriverRow[]
+  predicted_gaps_down: EchoStockRow[]
+  predicted_gaps_up: EchoStockRow[]
+  portfolio_gaps: EchoStockRow[]
+  links: EchoLink[]
+  all_stocks: EchoStockRow[]
+}
+
+export interface CommitteeAgentVote {
+  agent: 'bull' | 'bear' | 'cfa' | 'risk'
+  label: string
+  score: number
+  stance: string
+  points: string[]
+  size_pct_of_capital?: number
+}
+
+export interface CommitteeReview {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  position_weight_pct: number
+  pnl_pct: number | null
+  price: number
+  stop_loss: number
+  target_price: number
+  omni_win_prob_pct: number
+  agents: CommitteeAgentVote[]
+  composite: number
+  verdict: string
+  dissent: string[]
+  size_pct: number
+  memo: string
+  ai_memo?: CommitteeAiMemo | null
+}
+
+export interface CommitteeAiMemo {
+  headline: string
+  thesis: string
+  bull_case: string[]
+  bear_case: string[]
+  key_risk: string
+  what_would_change_our_mind: string
+  action: string
+  generated_at: string
+  verdict: string
+  composite: number
+}
+
+export interface LlmStatus {
+  configured: boolean
+  provider: string
+  model: string
+  calls_today: number
+  daily_cap: number
+  tokens_today: number
+  errors_today: number
+}
+
+export interface CommitteeScoreRow {
+  calls: number
+  n_5d: number
+  avg_5d: number | null
+  hit_5d: number | null
+  n_10d: number
+  avg_10d: number | null
+  hit_10d: number | null
+}
+
+export interface CommitteeData {
+  updated_at: string
+  session_date: string
+  ai?: LlmStatus
+  reviewed: number
+  counts: Record<string, number>
+  new_ideas: CommitteeReview[]
+  holdings: CommitteeReview[]
+  agent_scorecard: {
+    vote_days: number
+    total_votes: number
+    agents: Array<CommitteeScoreRow & { agent: string; label: string; call: string }>
+    verdicts: Array<CommitteeScoreRow & { verdict: string }>
+  }
+}
+
+export interface CoachInsight {
+  severity: 'high' | 'medium' | 'low'
+  title: string
+  detail: string
+  fix: string
+}
+
+export interface CoachReport {
+  updated_at: string
+  behaviour_score: number
+  has_tradebook: boolean
+  tradebook_error: string | null
+  how_to_export: string
+  insights: CoachInsight[]
+  holdings: {
+    equity_positions: number
+    equity_value: number
+    deep_losers: Array<{
+      symbol: string
+      pnl_pct: number
+      cur_val: number
+      invested: number
+      committee_verdict: string | null
+      composite: number | null
+      would_buy_today: boolean
+    }>
+    deep_losers_value: number
+    deep_losers_value_pct: number
+    losers_committee_says_trim_or_exit: number
+    tiny_positions: string[]
+    effective_positions: number | null
+    top5_weight_pct: number
+    multibaggers: Array<{ symbol: string; pnl_pct: number; weight_pct: number }>
+  }
+  tradebook: null | {
+    trades: number
+    first_date: string
+    last_date: string
+    symbols_traded: number
+    round_trips: number
+    realized_pnl: number
+    win_rate_pct: number | null
+    avg_win_pct: number | null
+    avg_loss_pct: number | null
+    payoff_ratio: number | null
+    profit_factor: number | null
+    median_hold_days_winners: number | null
+    median_hold_days_losers: number | null
+    disposition: { pgr_pct: number | null; plr_pct: number | null; effect_pts: number | null }
+    sold_too_early: {
+      left_on_table_60d_rs: number
+      saved_by_selling_60d_rs: number
+      net_vs_holding_60d_rs: number
+      net_if_held_until_today_rs: number
+      worst: Array<{ symbol: string; date: string; sell_price: number; price_60d_later: number; delta_rs: number }>
+    }
+    chasing: { chase_buys: number; chase_share_pct: number; chase_fwd_20d_avg_pct: number | null; other_fwd_20d_avg_pct: number | null }
+    averaging_down: { adds_to_losers: number; fwd_60d_avg_pct: number | null; other_buys_fwd_60d_avg_pct: number | null }
+    activity: { trades_per_month: number; traded_value_rs: number; est_cost_drag_rs: number }
+    unmatched_sell_note: string | null
+  }
+}
+
+export interface GoalWeek {
+  week: string
+  pnl: number
+  market: number
+  edge: number
+  target: number
+  sessions: number
+  estimated: boolean
+  end_value: number
+}
+
+export interface GoalHabit {
+  id: string
+  title: string
+  how: 'auto' | 'manual'
+  done: boolean
+  detail: string
+}
+
+export interface GoalSettings {
+  annual_target_pct: number
+  stretch_target_pct: number
+  max_weekly_loss_rs: number
+  max_drawdown_pct: number
+  max_risk_per_trade_rs: number
+  max_total_swing_risk_rs: number
+  target_stock_count: number
+  consolidate_per_week: number
+}
+
+export interface GoalDashboard {
+  updated_at: string | null
+  anchor_date: string | null
+  settings: GoalSettings
+  beta_used: number
+  total_value: number
+  target: { annual_pct: number; weekly_rs: number; stretch_weekly_rs: number; annual_rs: number }
+  rolling_13w: {
+    weeks: number
+    avg_pnl: number
+    avg_edge: number
+    positive_weeks_pct: number | null
+    vs_target_pct: number | null
+    includes_estimates: boolean
+  }
+  current_week: GoalWeek | null
+  current_week_is_live: boolean
+  drawdown_pct: number
+  weeks: GoalWeek[]
+  habits: GoalHabit[]
+  habits_done: number
+  guardrails: {
+    mode: string
+    weekly_loss: { value: number; limit: number; breach: boolean }
+    drawdown: { value: number; limit: number; breach: boolean }
+    swing_risk: { value: number; limit: number; breach: boolean; per_trade: Array<{ symbol: string; risk_rs: number }> }
+  }
+  notes: string[]
 }

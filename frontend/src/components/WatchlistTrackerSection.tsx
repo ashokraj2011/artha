@@ -55,6 +55,8 @@ function sourceTag(source: string): string {
   if (source === 'custom_rule') return 'Custom Rule'
   if (source === 'watchlist') return 'Watchlist'
   if (source === 'fluid_dynamics') return 'Fluid Venturi'
+  if (source === 'global_echo') return 'Overnight Echo'
+  if (source === 'committee') return 'Committee'
   return 'Portfolio Guard'
 }
 

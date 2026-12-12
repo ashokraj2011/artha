@@ -444,8 +444,44 @@ def evaluate_all_alerts() -> dict[str, Any]:
             })
 
     # Sort: critical first, then opportunity, then info; cap auto_alerts cleanly
+    # D. Overnight global echo: held stocks with a meaningful, historically reliable predicted gap
+    echo_state = get_portfolio_state("global_echo_v1") or {}
+    for row in (echo_state.get("portfolio_gaps") or []):
+        g = float(row.get("predicted_gap_pct") or 0)
+        if abs(g) >= 1.2 and float(row.get("oos_sign_hit_pct") or 0) >= 58.0:
+            drv = ", ".join(f"{e['driver']} {e['contrib_pct']:+.1f}%" for e in (row.get("drivers_explain") or [])[:2])
+            auto_alerts.append({
+                "id": f"auto-echo-{row['symbol']}",
+                "source": "global_echo",
+                "symbol": row["symbol"],
+                "severity": "critical" if g <= -1.2 else "opportunity",
+                "title": f"{row['symbol']}: Overnight cues imply {g:+.1f}% open",
+                "detail": f"Drivers: {drv or 'broad global move'} · historical sign hit {row.get('oos_sign_hit_pct')}%",
+                "live_price": float(row.get("last_close") or 0),
+                "change_1d_pct": 0.0,
+                "can_ack": False,
+            })
+
+    # E. Investment Committee: holdings it votes to Exit
+    review_state = get_portfolio_state("committee_review_v1") or {}
+    for r in (review_state.get("holdings") or []):
+        if r.get("verdict") == "Exit":
+            auto_alerts.append({
+                "id": f"auto-committee-exit-{r['symbol']}",
+                "source": "committee",
+                "symbol": r["symbol"],
+                "severity": "critical",
+                "title": f"{r['symbol']}: Committee votes EXIT (composite {r['composite']:.0f})",
+                "detail": r.get("memo", "")[:220],
+                "live_price": float(r.get("price") or 0),
+                "change_1d_pct": 0.0,
+                "can_ack": False,
+            })
+
+    # Sort: critical first, then opportunity, then info; cap auto_alerts cleanly
     sev_order = {"critical": 0, "opportunity": 1, "info": 2}
-    all_triggered = sorted(triggered + auto_alerts[:12], key=lambda x: (sev_order.get(x["severity"], 9), 0 if x["source"] == "custom_rule" else 1))
+    auto_sorted = sorted(auto_alerts, key=lambda x: sev_order.get(x["severity"], 9))[:16]
+    all_triggered = sorted(triggered + auto_sorted, key=lambda x: (sev_order.get(x["severity"], 9), 0 if x["source"] == "custom_rule" else 1))
     evaluated_rules.sort(key=lambda x: (0 if (x["triggered"] and not x["acknowledged"]) else 1, 0 if x["enabled"] else 1, x["symbol"]))
 
     return {

@@ -1,0 +1,621 @@
+"""Artha Investment Committee — four analyst agents debate every candidate, a Chair decides.
+
+Agents (deterministic, evidence-based, fully explainable — each cites the Artha data it used):
+  * Bull Analyst      : trend, Omni-ML odds, Fluid flow, smart money, lead-lag & overnight echoes, growth
+  * Bear Analyst      : overbought / downtrend, valuation stretch, earnings decay, turbulence, gap risk
+  * CFA Analyst       : grade, Piotroski, margin of safety, ROE, accrual quality, interest cover
+  * Risk Manager      : stop distance, volatility regime, liquidity drag, sector overweight, concentration
+
+Chair: weighted composite + veto rules -> verdict (new ideas: Approve Buy / Starter / Watchlist / Reject;
+holdings: Add More / Hold / Trim / Exit), dissent notes, a one-page memo and position size.
+
+Every vote is logged and later graded on realized +5 / +10 session returns from the next open, so the
+UI can show which agent's instinct is actually right. The Chair also trades as bot #6 in the arena.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+import numpy as np
+import pandas as pd
+
+from .cache import get_cached_fundamental, get_portfolio_state, save_portfolio_state
+from .dark_horses import YOUNG_NICHE_RADAR
+from .model_feedback import fetch_daily_bars, realtime_session_date
+
+logger = logging.getLogger(__name__)
+
+COMMITTEE_CACHE_KEY = "committee_review_v1"
+VOTES_KEY = "committee_votes_v1"
+VOTES_CAP = 25000
+COMMITTEE_TTL_SEC = 1800
+
+NEW_VERDICTS = ["Approve Buy", "Starter Position", "Watchlist", "Reject"]
+HOLD_VERDICTS = ["Add More", "Hold", "Trim", "Exit"]
+
+
+def _clamp(v: float, lo: float = 0.0, hi: float = 100.0) -> float:
+    return float(max(lo, min(hi, v)))
+
+
+def _f(v: Any, default: Optional[float] = None) -> Optional[float]:
+    try:
+        if v is None:
+            return default
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+# ---------------------------------------------------------------------------
+# The four agents
+# ---------------------------------------------------------------------------
+
+def _bull(ctx: dict[str, Any]) -> dict[str, Any]:
+    om, fl, fund = ctx["om"], ctx["fl"], ctx["fund"]
+    s = 50.0
+    pts: list[str] = []
+    prob = _f(om.get("omni_win_prob_pct"), 45.0) or 45.0
+    s += (prob - 50.0) * 0.8
+    if prob >= 58:
+        pts.append(f"Omni-ML gives {prob:.0f}% odds with {om.get('engines_agreeing', 0)}/7 engines agreeing")
+    setup = om.get("setup_type") or ""
+    if setup in ("Breakout Base", "Momentum Trend", "Support Pullback"):
+        s += 10
+        pts.append(f"Constructive chart: {setup}")
+    if fl:
+        if fl.get("fluid_verdict") == "Venturi Breakout":
+            s += 10
+            pts.append(f"Fluid Venturi breakout (score {fl.get('fluid_score', 0):.0f})")
+        elif fl.get("fluid_verdict") == "Laminar Current":
+            s += 8
+            pts.append(f"Smooth laminar up-current (Pe {fl.get('peclet', 0):+.2f})")
+        elif _f(fl.get("peclet"), 0) >= 0.85:
+            s += 5
+            pts.append(f"Strong institutional drift (Pe {fl.get('peclet'):+.2f})")
+    sm_delta = _f((om.get("waterfall") or {}).get("smart_money_delta_pct"), 0) or 0
+    if sm_delta >= 0.5:
+        s += 6
+        pts.append("Smart money (FII/MF/orders) is accumulating")
+    if ctx["echo_edges"]:
+        e = ctx["echo_edges"][0]
+        s += 6
+        pts.append(f"Unpriced lead–lag echo from {e['leader']} ({e['win_rate_pct']}% historical win)")
+    gap = _f((ctx["echo"] or {}).get("predicted_gap_pct"))
+    if gap is not None and gap >= 0.5:
+        s += 4
+        pts.append(f"Overnight global cues imply a {gap:+.1f}% open")
+    rev = _f(fund.get("revenue_growth_pct"))
+    eps = _f(fund.get("earnings_growth_pct"))
+    if rev is not None and rev >= 20:
+        s += 5
+        pts.append(f"Revenue growing {rev:.0f}% YoY")
+    if eps is not None and eps >= 25:
+        s += 5
+        pts.append(f"Earnings growing {eps:.0f}% YoY")
+    s = _clamp(s)
+    return {"agent": "bull", "label": "Bull Analyst", "score": round(s, 1), "stance": "bullish" if s >= 65 else ("neutral" if s >= 45 else "unconvinced"), "points": pts[:4]}
+
+
+def _bear(ctx: dict[str, Any]) -> dict[str, Any]:
+    om, fl, fund, cfa = ctx["om"], ctx["fl"], ctx["fund"], ctx["cfa"]
+    s = 30.0
+    pts: list[str] = []
+    rsi = _f(om.get("rsi14"), 50) or 50
+    if rsi >= 72:
+        s += 15
+        pts.append(f"Overbought: RSI {rsi:.0f}")
+    if om.get("setup_type") == "Downtrend":
+        s += 20
+        pts.append("Chart is in a downtrend")
+    if "Weekly Bearish" in (om.get("key_signals") or []):
+        s += 10
+        pts.append("Weekly trend is bearish")
+    if fl:
+        if fl.get("fluid_verdict") == "Laminar Downtrend" or fl.get("stagnation_status") == "Free-Fall Slip":
+            s += 12
+            pts.append("Fluid engine: free-fall / laminar downtrend")
+        elif fl.get("flow_regime") == "Turbulent Chop":
+            s += 6
+            pts.append(f"Turbulent price action (Re {fl.get('reynolds')})")
+        if _f(fl.get("crash_thickening"), 1) >= 1.4:
+            s += 5
+            pts.append("Liquidity thins sharply on down days")
+    pe = _f(fund.get("trailing_pe"))
+    if pe is not None and pe >= 70:
+        s += 10
+        pts.append(f"Rich valuation: {pe:.0f}x trailing P/E")
+    mos = _f((cfa.get("valuation") or {}).get("margin_of_safety_pct"))
+    if mos is not None and mos <= -100:
+        s += 8
+        pts.append(f"Trades far above intrinsic value (MoS {mos:.0f}%)")
+    eps = _f(fund.get("earnings_growth_pct"))
+    if eps is not None and eps < 0:
+        s += 10
+        pts.append(f"Earnings shrinking {eps:.0f}% YoY")
+    prob = _f(om.get("omni_win_prob_pct"), 45) or 45
+    if prob < 45:
+        s += 10
+        pts.append(f"Weak model odds ({prob:.0f}%)")
+    gap = _f((ctx["echo"] or {}).get("predicted_gap_pct"))
+    if gap is not None and gap <= -0.8:
+        s += 6
+        pts.append(f"Overnight global cues imply a {gap:+.1f}% gap-down")
+    de = _f(fund.get("debt_to_equity"))
+    if de is not None and de > 150 and not cfa.get("is_financial"):
+        s += 6
+        pts.append(f"High leverage (D/E {de:.0f}%)")
+    s = _clamp(s)
+    return {"agent": "bear", "label": "Bear Analyst", "score": round(s, 1), "stance": "bearish" if s >= 60 else ("cautious" if s >= 45 else "no objection"), "points": pts[:4]}
+
+
+def _cfa_agent(ctx: dict[str, Any]) -> dict[str, Any]:
+    fund, cfa = ctx["fund"], ctx["cfa"]
+    grade = cfa.get("cfa_grade") or ctx["om"].get("cfa_grade")
+    base = {"A+": 85.0, "A": 75.0, "B+": 62.0, "B": 52.0, "C": 35.0}.get(grade or "", None)
+    pts: list[str] = []
+    if base is None:
+        fs = _f(fund.get("fundamental_score"), 55) or 55
+        base = min(fs, 68.0)
+        pts.append(f"No CFA forensic grade yet; fundamental score {fs:.0f} (capped until verified)")
+    else:
+        pts.append(f"CFA grade {grade}")
+    s = base
+    pio = _f((cfa.get("piotroski") or {}).get("score"))
+    if pio is not None:
+        if pio >= 8:
+            s += 6
+            pts.append(f"Piotroski {pio:.0f}/9 (strong balance-sheet trend)")
+        elif pio <= 3:
+            s -= 8
+            pts.append(f"Piotroski only {pio:.0f}/9")
+    mos = _f((cfa.get("valuation") or {}).get("margin_of_safety_pct"))
+    if mos is not None and mos >= 15:
+        s += 6
+        pts.append(f"Margin of safety +{mos:.0f}% vs intrinsic value")
+    roe = _f(fund.get("roe_pct"))
+    if roe is not None and roe >= 18:
+        s += 4
+        pts.append(f"ROE {roe:.0f}%")
+    sloan = _f((cfa.get("forensics") or {}).get("sloan_accrual_pct"))
+    if sloan is not None and sloan > 8.5:
+        s -= 8
+        pts.append(f"Accrual red flag (Sloan {sloan:.1f}%)")
+    icov = _f((cfa.get("forensics") or {}).get("interest_coverage"))
+    if icov is not None and icov < 2 and not cfa.get("is_financial"):
+        s -= 6
+        pts.append(f"Thin interest cover ({icov:.1f}x)")
+    s = _clamp(s)
+    return {"agent": "cfa", "label": "CFA Analyst", "score": round(s, 1), "stance": "high quality" if s >= 72 else ("acceptable" if s >= 55 else "low quality"), "points": pts[:4]}
+
+
+def _risk(ctx: dict[str, Any]) -> dict[str, Any]:
+    om, fl = ctx["om"], ctx["fl"]
+    s = 70.0
+    pts: list[str] = []
+    stop_pct = _f(om.get("stop_loss_pct"), 5) or 5
+    if stop_pct > 8:
+        s -= 10
+        pts.append(f"Wide stop needed ({stop_pct:.1f}%)")
+    if om.get("vol_regime") == "Vol Expanding":
+        s -= 8
+        pts.append("Volatility expanding")
+    if fl:
+        visc = _f(fl.get("viscosity_score"), 20) or 20
+        if visc > 60:
+            s -= 10
+            pts.append(f"Thin liquidity (viscosity μ={visc:.0f})")
+        if fl.get("flow_regime") == "Turbulent Chop":
+            s -= 6
+    sec_w = ctx["sector_weight"]
+    if sec_w is not None and sec_w >= 25 and not ctx["owned"]:
+        s -= 12
+        pts.append(f"Adds to overweight {ctx['sector']} ({sec_w:.1f}% of equity)")
+    if ctx["owned"] and ctx["position_weight"] >= 4.0:
+        s -= 8
+        pts.append(f"Already a large position ({ctx['position_weight']:.1f}% of equity)")
+    rr = _f(om.get("risk_reward"), 1.5) or 1.5
+    if rr >= 2:
+        s += 6
+        pts.append(f"Reward/risk {rr:.1f}x")
+    s = _clamp(s)
+    kelly = _f(om.get("omni_kelly_pct"), 0) or 0
+    size = kelly * 0.5 if s >= 55 else kelly * 0.25
+    if not pts:
+        pts.append("No portfolio-level risk flags")
+    return {
+        "agent": "risk",
+        "label": "Risk Manager",
+        "score": round(s, 1),
+        "stance": "acceptable" if s >= 55 else ("elevated" if s >= 40 else "too risky"),
+        "points": pts[:4],
+        "size_pct_of_capital": round(min(size, 5.0), 1),
+    }
+
+
+def _chair(ctx: dict[str, Any], bull: dict, bear: dict, cfa: dict, risk: dict) -> dict[str, Any]:
+    comp = 0.35 * bull["score"] + 0.30 * cfa["score"] + 0.20 * risk["score"] + 0.15 * (100.0 - bear["score"])
+    owned = ctx["owned"]
+    dissent: list[str] = []
+
+    if owned:
+        if comp < 45 and bear["score"] >= 75:
+            verdict = "Exit"
+        elif bear["score"] >= 70 and comp < 58:
+            verdict = "Trim"
+        elif comp >= 74 and bull["score"] >= 65 and bear["score"] < 45 and risk["score"] >= 55:
+            verdict = "Add More"
+        else:
+            verdict = "Hold"
+    else:
+        if bear["score"] >= 75 or risk["score"] < 35:
+            verdict = "Reject"
+        elif comp >= 72 and bull["score"] >= 65 and bear["score"] < 50:
+            verdict = "Approve Buy"
+        elif comp >= 64 and bear["score"] < 60:
+            verdict = "Starter Position"
+        elif comp >= 54:
+            verdict = "Watchlist"
+        else:
+            verdict = "Reject"
+
+    positive = verdict in ("Approve Buy", "Starter Position", "Add More")
+    if positive and bear["score"] >= 55 and bear["points"]:
+        dissent.append(f"Bear dissents: {bear['points'][0]}")
+    if positive and risk["score"] < 50 and risk["points"]:
+        dissent.append(f"Risk Manager warns: {risk['points'][0]}")
+    if not positive and bull["score"] >= 65 and bull["points"]:
+        dissent.append(f"Bull dissents: {bull['points'][0]}")
+    if not positive and cfa["score"] >= 75:
+        dissent.append(f"CFA Analyst notes quality is high ({cfa['points'][0]})")
+
+    size = risk.get("size_pct_of_capital", 0) if positive else 0.0
+    if verdict == "Starter Position":
+        size = round(size * 0.5, 1)
+
+    sym = ctx["symbol"]
+    memo_parts = [f"{sym} — Committee verdict: {verdict} (composite {comp:.0f}/100)."]
+    if bull["points"]:
+        memo_parts.append("For: " + "; ".join(bull["points"][:2]) + ".")
+    if bear["points"]:
+        memo_parts.append("Against: " + "; ".join(bear["points"][:2]) + ".")
+    memo_parts.append(f"Quality: {cfa['stance']} ({cfa['points'][0] if cfa['points'] else 'n/a'}).")
+    memo_parts.append(f"Risk: {risk['stance']}" + (f" — {risk['points'][0]}." if risk["points"] else "."))
+    if positive:
+        memo_parts.append(f"Suggested size: {size:.1f}% of capital (≈ ₹{int(size * 1000):,} per ₹1 L).")
+
+    return {
+        "composite": round(comp, 1),
+        "verdict": verdict,
+        "dissent": dissent,
+        "size_pct": round(size, 1),
+        "memo": " ".join(memo_parts),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Review orchestration
+# ---------------------------------------------------------------------------
+
+def run_committee_review(force_refresh: bool = False, record_votes: bool = True) -> dict[str, Any]:
+    if not force_refresh:
+        cached = get_portfolio_state(COMMITTEE_CACHE_KEY)
+        if cached and (time.time() - float(cached.get("cached_ts", 0))) < COMMITTEE_TTL_SEC:
+            return cached
+
+    from .portfolio import get_portfolio_audit, get_portfolio_snapshot
+
+    t0 = time.time()
+    omni = get_portfolio_state("omni_ml_latest_v1") or {}
+    fluid = get_portfolio_state("fluid_dynamics_v1") or {}
+    leadlag = get_portfolio_state("lead_lag_echo_v1") or {}
+    echo = get_portfolio_state("global_echo_v1") or {}
+
+    omni_items = omni.get("items") or []
+    omni_map = {x["symbol"]: x for x in omni_items}
+    fluid_map = {x["symbol"]: x for x in (fluid.get("stocks") or [])}
+    echo_map = {x["symbol"]: x for x in (echo.get("all_stocks") or [])}
+    echo_edges: dict[str, list[dict[str, Any]]] = {}
+    for e in leadlag.get("live_dominoes") or []:
+        if e.get("unpriced_now") and e.get("oos_verified"):
+            echo_edges.setdefault(e["follower"], []).append(e)
+
+    audit = get_portfolio_audit()
+    sector_w = {s["sector"]: float(s.get("weight_pct") or 0) for s in audit.get("sector_exposure", [])}
+    snap = get_portfolio_snapshot()
+    pf_items = [x for x in ((snap.get("job") or {}).get("items") or []) if x.get("asset_type") == "Equity"]
+    eq_total = sum(float(x.get("cur_val") or 0) for x in pf_items) or 1.0
+    pf_map = {x["symbol"]: x for x in pf_items}
+
+    # Universe: top Omni ideas, Fluid leaders, lead-lag followers, Young Niche radar, all holdings
+    universe: set[str] = set()
+    universe |= {x["symbol"] for x in sorted(omni_items, key=lambda z: -float(z.get("omni_win_prob_pct") or 0))[:30]}
+    universe |= {x["symbol"] for x in sorted(fluid.get("stocks") or [], key=lambda z: -float(z.get("fluid_score") or 0))[:12]}
+    universe |= set(list(echo_edges.keys())[:12])
+    universe |= {r["symbol"] for r in YOUNG_NICHE_RADAR}
+    universe |= set(pf_map.keys())
+    universe = {s for s in universe if s in omni_map}
+
+    reviews: list[dict[str, Any]] = []
+    for sym in sorted(universe):
+        om = omni_map[sym]
+        owned = sym in pf_map
+        ctx = {
+            "symbol": sym,
+            "om": om,
+            "fl": fluid_map.get(sym) or {},
+            "echo": echo_map.get(sym),
+            "echo_edges": sorted(echo_edges.get(sym, []), key=lambda e: -float(e.get("echo_score") or 0)),
+            "fund": get_cached_fundamental(sym, ttl_seconds=86400 * 45) or {},
+            "cfa": get_cached_fundamental(f"CFA_V2::{sym}", ttl_seconds=86400 * 45) or {},
+            "owned": owned,
+            "sector": om.get("sector") or "",
+            "sector_weight": sector_w.get(om.get("sector") or ""),
+            "position_weight": (float(pf_map[sym].get("cur_val") or 0) / eq_total * 100.0) if owned else 0.0,
+        }
+        bull, bear, cfa, risk = _bull(ctx), _bear(ctx), _cfa_agent(ctx), _risk(ctx)
+        chair = _chair(ctx, bull, bear, cfa, risk)
+        reviews.append({
+            "symbol": sym,
+            "name": om.get("company_name") or sym,
+            "sector": om.get("sector") or "",
+            "owned": owned,
+            "position_weight_pct": round(ctx["position_weight"], 2),
+            "pnl_pct": round(float(pf_map[sym].get("net_chg_pct") or 0), 1) if owned else None,
+            "price": om.get("price"),
+            "stop_loss": om.get("stop_loss"),
+            "target_price": om.get("target_price"),
+            "omni_win_prob_pct": om.get("omni_win_prob_pct"),
+            "agents": [bull, bear, cfa, risk],
+            **chair,
+        })
+
+    reviews.sort(key=lambda r: -r["composite"])
+    session = realtime_session_date()
+
+    if record_votes:
+        _record_votes(reviews, session)
+
+    counts = {v: sum(1 for r in reviews if r["verdict"] == v) for v in NEW_VERDICTS + HOLD_VERDICTS}
+    result = {
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "cached_ts": time.time(),
+        "session_date": session,
+        "elapsed_seconds": round(time.time() - t0, 2),
+        "reviewed": len(reviews),
+        "counts": counts,
+        "new_ideas": [r for r in reviews if not r["owned"]],
+        "holdings": sorted([r for r in reviews if r["owned"]], key=lambda r: r["composite"]),
+        "agent_scorecard": get_agent_scorecard(),
+    }
+    save_portfolio_state(COMMITTEE_CACHE_KEY, result)
+    return result
+
+
+def _record_votes(reviews: list[dict[str, Any]], session: str) -> None:
+    votes = get_portfolio_state(VOTES_KEY) or []
+    votes = [v for v in votes if v.get("date") != session]  # one vote set per session (latest wins)
+    for r in reviews:
+        a = {x["agent"]: x["score"] for x in r["agents"]}
+        votes.append({
+            "date": session,
+            "symbol": r["symbol"],
+            "owned": r["owned"],
+            "bull": a["bull"],
+            "bear": a["bear"],
+            "cfa": a["cfa"],
+            "risk": a["risk"],
+            "composite": r["composite"],
+            "verdict": r["verdict"],
+            "entry_price": None,
+            "entry_date": None,
+            "bars": 0,
+            "fwd": {},
+            "final": False,
+        })
+    save_portfolio_state(VOTES_KEY, votes[-VOTES_CAP:])
+
+
+def grade_committee_votes() -> dict[str, Any]:
+    """Attach realized +5/+10 session returns (from the next open) to past committee votes."""
+    votes = get_portfolio_state(VOTES_KEY) or []
+    open_votes = [v for v in votes if not v.get("final")]
+    if not open_votes:
+        return {"graded": 0}
+    bars = fetch_daily_bars(sorted({v["symbol"] for v in open_votes}), period="3mo")
+    graded = 0
+    for v in open_votes:
+        df = bars.get(v["symbol"])
+        if df is None:
+            continue
+        fwd = df[df.index > pd.Timestamp(v["date"])]
+        if fwd.empty:
+            continue
+        entry = float(fwd["Open"].iloc[0])
+        closes = fwd["Close"].to_numpy(dtype=float)
+        v["entry_price"] = round(entry, 2)
+        v["entry_date"] = str(fwd.index[0].date())
+        v["bars"] = int(len(closes))
+        for hz in (5, 10):
+            if len(closes) >= hz:
+                v["fwd"][str(hz)] = round((closes[hz - 1] / entry - 1.0) * 100.0, 2)
+        if len(closes) >= 10:
+            v["final"] = True
+        graded += 1
+    save_portfolio_state(VOTES_KEY, votes)
+    return {"graded": graded}
+
+
+def get_agent_scorecard() -> dict[str, Any]:
+    votes = get_portfolio_state(VOTES_KEY) or []
+    days = sorted({v["date"] for v in votes})
+
+    def _stats(sel: list[dict[str, Any]], want_negative: bool = False) -> dict[str, Any]:
+        out: dict[str, Any] = {"calls": len(sel)}
+        for hz in ("5", "10"):
+            vals = [v["fwd"][hz] for v in sel if hz in v.get("fwd", {})]
+            out[f"n_{hz}d"] = len(vals)
+            out[f"avg_{hz}d"] = round(float(np.mean(vals)), 2) if vals else None
+            if vals:
+                hits = [(x < 0) if want_negative else (x > 0) for x in vals]
+                out[f"hit_{hz}d"] = round(float(np.mean(hits)) * 100.0, 1)
+            else:
+                out[f"hit_{hz}d"] = None
+        return out
+
+    agents = [
+        {"agent": "bull", "label": "Bull Analyst", "call": "Bullish (score ≥ 65)", **_stats([v for v in votes if v["bull"] >= 65])},
+        {"agent": "bear", "label": "Bear Analyst", "call": "Bearish (score ≥ 60) — hit = stock fell", **_stats([v for v in votes if v["bear"] >= 60], want_negative=True)},
+        {"agent": "cfa", "label": "CFA Analyst", "call": "High quality (score ≥ 72)", **_stats([v for v in votes if v["cfa"] >= 72])},
+        {"agent": "risk", "label": "Risk Manager", "call": "Risk acceptable (score ≥ 55)", **_stats([v for v in votes if v["risk"] >= 55])},
+    ]
+    verdicts = [
+        {"verdict": vd, **_stats([v for v in votes if v["verdict"] == vd], want_negative=vd in ("Reject", "Exit", "Trim"))}
+        for vd in NEW_VERDICTS + HOLD_VERDICTS
+    ]
+    return {"vote_days": len(days), "total_votes": len(votes), "agents": agents, "verdicts": verdicts}
+
+
+# ---------------------------------------------------------------------------
+# AI-written committee memos (OpenAI) — narrative only, never changes the verdict
+# ---------------------------------------------------------------------------
+
+AI_MEMOS_KEY = "committee_ai_memos_v1"
+AI_MEMO_CAP = 400
+
+AI_SYSTEM_PROMPT = """You are the secretary of an equity investment committee for an Indian retail investor (NSE stocks).
+Four analysts (Bull, Bear, CFA, Risk) have already scored the stock and a Chair has already decided the verdict.
+Write the committee memo.
+
+Rules:
+- Use ONLY the facts in the JSON you are given. Do not invent news, events, numbers, price targets or company details.
+- Never change or second-guess the verdict or the suggested size; explain them.
+- Plain, direct English. No hype. Indian conventions (₹, L for lakh, Cr for crore).
+- If evidence is thin, say so.
+- This is research, not investment advice; do not add disclaimers, the app shows one.
+
+Return JSON with exactly these keys:
+{
+  "headline": "<= 14 words, the decision and the main reason",
+  "thesis": "2-3 sentences: why the committee landed here",
+  "bull_case": ["up to 3 short bullets from the facts"],
+  "bear_case": ["up to 3 short bullets from the facts"],
+  "key_risk": "1 sentence: the single biggest risk",
+  "what_would_change_our_mind": "1-2 sentences naming concrete observable triggers (use the stop-loss / target levels or scores given)",
+  "action": "1 sentence consistent with the verdict and suggested size"
+}"""
+
+
+def _memo_key(session: str, r: dict[str, Any]) -> str:
+    return f"{session}:{r['symbol']}:{r['verdict']}:{int(round(float(r['composite'])))}"
+
+
+def _memo_facts(r: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "symbol": r["symbol"],
+        "company": r.get("name"),
+        "sector": r.get("sector"),
+        "already_owned": r.get("owned"),
+        "position_weight_pct_of_equity": r.get("position_weight_pct"),
+        "investor_unrealized_pnl_pct": r.get("pnl_pct"),
+        "price": r.get("price"),
+        "stop_loss": r.get("stop_loss"),
+        "target_price": r.get("target_price"),
+        "omni_ml_win_probability_pct": r.get("omni_win_prob_pct"),
+        "chair_verdict": r["verdict"],
+        "composite_score_0_100": r["composite"],
+        "suggested_size_pct_of_capital": r.get("size_pct"),
+        "dissent": r.get("dissent"),
+        "analysts": [
+            {"role": a["label"], "score_0_100": a["score"], "stance": a["stance"], "evidence": a["points"]}
+            for a in r.get("agents", [])
+        ],
+    }
+
+
+def _load_memos() -> dict[str, Any]:
+    m = get_portfolio_state(AI_MEMOS_KEY)
+    return m if isinstance(m, dict) else {}
+
+
+def attach_ai_memos(review: dict[str, Any]) -> dict[str, Any]:
+    memos = _load_memos()
+    session = review.get("session_date", "")
+    for bucket in ("new_ideas", "holdings"):
+        for r in review.get(bucket) or []:
+            r["ai_memo"] = memos.get(_memo_key(session, r))
+    try:
+        from .llm import llm_status
+
+        review["ai"] = llm_status()
+    except Exception:
+        review["ai"] = {"configured": False}
+    return review
+
+
+def generate_ai_memo(symbol: str, force: bool = False) -> dict[str, Any]:
+    from .llm import chat_json
+
+    review = get_portfolio_state(COMMITTEE_CACHE_KEY) or run_committee_review(force_refresh=True)
+    session = review.get("session_date", "")
+    sym = symbol.strip().upper()
+    r = next((x for x in (review.get("new_ideas") or []) + (review.get("holdings") or []) if x["symbol"] == sym), None)
+    if r is None:
+        raise ValueError(f"{sym} was not reviewed by the committee this session")
+
+    key = _memo_key(session, r)
+    memos = _load_memos()
+    if not force and key in memos:
+        return memos[key]
+
+    out = chat_json(AI_SYSTEM_PROMPT, json.dumps(_memo_facts(r), ensure_ascii=False), max_tokens=900)
+    memo = {
+        "headline": str(out.get("headline", "")).strip()[:160],
+        "thesis": str(out.get("thesis", "")).strip()[:700],
+        "bull_case": [str(x).strip()[:200] for x in (out.get("bull_case") or [])][:3],
+        "bear_case": [str(x).strip()[:200] for x in (out.get("bear_case") or [])][:3],
+        "key_risk": str(out.get("key_risk", "")).strip()[:300],
+        "what_would_change_our_mind": str(out.get("what_would_change_our_mind", "")).strip()[:400],
+        "action": str(out.get("action", "")).strip()[:300],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "verdict": r["verdict"],
+        "composite": r["composite"],
+    }
+    memos[key] = memo
+    if len(memos) > AI_MEMO_CAP:
+        for k in sorted(memos.keys())[: len(memos) - AI_MEMO_CAP]:
+            memos.pop(k, None)
+    save_portfolio_state(AI_MEMOS_KEY, memos)
+    return memo
+
+
+def auto_generate_ai_memos(limit: int = 12) -> dict[str, Any]:
+    """Daily batch: the decisions that matter most — top approvals, exits/trims, top add-mores."""
+    from .llm import LlmUnavailable, llm_status
+
+    if not llm_status().get("configured"):
+        return {"generated": 0, "skipped": "OPENAI_API_KEY not set"}
+    review = get_portfolio_state(COMMITTEE_CACHE_KEY) or {}
+    new = review.get("new_ideas") or []
+    hold = review.get("holdings") or []
+    picks: list[str] = []
+    picks += [r["symbol"] for r in new if r["verdict"] == "Approve Buy"][:6]
+    picks += [r["symbol"] for r in hold if r["verdict"] == "Exit"]
+    picks += [r["symbol"] for r in sorted(hold, key=lambda x: x["composite"]) if r["verdict"] == "Trim"][:4]
+    picks += [r["symbol"] for r in sorted(hold, key=lambda x: -x["composite"]) if r["verdict"] == "Add More"][:3]
+    done, errors = 0, []
+    for sym in list(dict.fromkeys(picks))[:limit]:
+        try:
+            generate_ai_memo(sym)
+            done += 1
+        except LlmUnavailable as exc:
+            errors.append(str(exc))
+            break
+        except Exception as exc:
+            errors.append(f"{sym}: {exc}")
+    return {"generated": done, "errors": errors[:3]}

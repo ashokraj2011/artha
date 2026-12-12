@@ -12,7 +12,11 @@ import {
   Compass,
   Cpu,
   Eye,
+  FlaskConical,
   Flame,
+  Gavel,
+  Goal,
+  HeartPulse,
   Layers,
   LayoutGrid,
   LineChart,
@@ -67,6 +71,10 @@ import { OmniMlPanel } from './components/OmniMlPanel'
 import { BuzzPulsePanel } from './components/BuzzPulsePanel'
 import { SectorRotationPanel } from './components/SectorRotationPanel'
 import { WatchlistTrackerSection } from './components/WatchlistTrackerSection'
+import { PaperTradingPanel } from './components/PaperTradingPanel'
+import { CommitteePanel } from './components/CommitteePanel'
+import { BehaviourCoachPanel } from './components/BehaviourCoachPanel'
+import { GoalTrackerPanel } from './components/GoalTrackerPanel'
 import { PortfolioSection } from './components/PortfolioSection'
 import { CfaRiskDashboard } from './components/CfaRiskDashboard'
 import { QuantLabPanel } from './components/QuantLabPanel'
@@ -104,7 +112,7 @@ import type {
   ZerodhaStatus,
 } from './types'
 
-type PageViewMode = 'brief' | 'omni' | 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner'
+type PageViewMode = 'brief' | 'omni' | 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner' | 'paper' | 'committee' | 'coach' | 'goal'
 
 export default function App() {
   const [viewMode, setViewMode] = useState<PageViewMode>('brief')
@@ -844,7 +852,11 @@ export default function App() {
             {(
               [
                 ['brief', "Today's Brief", Sparkles, 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'],
+                ['goal', 'Goal Tracker', Goal, 'border-lime-400/50 bg-lime-500/20 text-lime-200'],
                 ['omni', 'Omni ML', Cpu, 'border-emerald-400/55 bg-gradient-to-r from-emerald-500/25 to-violet-500/25 text-emerald-200'],
+                ['paper', 'Paper Trading', FlaskConical, 'border-lime-400/50 bg-lime-500/20 text-lime-200'],
+                ['committee', 'Committee', Gavel, 'border-amber-400/50 bg-amber-500/20 text-amber-200'],
+                ['coach', 'Behaviour Coach', HeartPulse, 'border-pink-400/50 bg-pink-500/20 text-pink-200'],
                 ['both', 'All in One Page', LayoutGrid, 'border-slate-500/45 bg-slate-700/40 text-white'],
                 ['master', 'Master Rank', Trophy, 'border-amber-400/45 bg-amber-500/20 text-amber-200'],
                 ['venn', 'Venn & Smart Money', CircleDot, 'border-yellow-400/45 bg-yellow-500/20 text-yellow-200'],
@@ -908,6 +920,12 @@ export default function App() {
             onNavigateTab={(tab) => setViewMode(tab)}
           />
         )}
+
+        {/* AUTOMATED PAPER TRADING ARENA + SELF-LEARNING MODEL FEEDBACK */}
+        {viewMode === 'goal' && <GoalTrackerPanel />}
+        {viewMode === 'paper' && <PaperTradingPanel onSelectStock={(sym) => setSelectedSymbol(sym)} />}
+        {viewMode === 'committee' && <CommitteePanel onSelectStock={(sym) => setSelectedSymbol(sym)} />}
+        {viewMode === 'coach' && <BehaviourCoachPanel onSelectStock={(sym) => setSelectedSymbol(sym)} />}
 
         {/* SECTION -0.5: UNIFIED 2-LAYER OMNI-ML META-PREDICTOR (ALL 7 ENGINES) */}
         {(viewMode === 'both' || viewMode === 'omni') && (

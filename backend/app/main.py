@@ -13,7 +13,9 @@ from .dark_horses import dark_horses_manager
 from .fluid_dynamics import compute_fluid_dynamics
 from .lead_lag import compute_lead_lag_radar, query_stock_lead_lag
 from .master_rank import compute_master_leaderboard
+from .model_feedback import get_model_feedback_report
 from .omni_ml import compute_omni_ml_predictions
+from .paper_trading import get_paper_dashboard, paper_scheduler
 from .portfolio import (
     ensure_default_portfolio,
     get_portfolio_audit,
@@ -67,6 +69,161 @@ app.add_middleware(
 def on_startup() -> None:
     init_db()
     ensure_default_portfolio()
+    paper_scheduler.start()
+
+
+@app.get("/api/paper")
+def paper_dashboard() -> dict:
+    try:
+        return get_paper_dashboard()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Paper trading dashboard error: {exc}")
+
+
+@app.post("/api/paper/run")
+def paper_run_cycle() -> dict:
+    return paper_scheduler.trigger_async(trigger="manual")
+
+
+@app.get("/api/paper/status")
+def paper_status() -> dict:
+    return {**paper_scheduler.status, "next_run": paper_scheduler.next_run_hint()}
+
+
+class PaperAutoRequest(BaseModel):
+    enabled: bool = True
+
+
+@app.post("/api/paper/auto")
+def paper_set_auto(req: PaperAutoRequest) -> dict:
+    paper_scheduler.status["auto_enabled"] = bool(req.enabled)
+    return {**paper_scheduler.status, "next_run": paper_scheduler.next_run_hint()}
+
+
+@app.post("/api/paper/reset")
+def paper_reset(confirm: bool = Query(default=False)) -> dict:
+    if not confirm:
+        raise HTTPException(status_code=400, detail="Pass confirm=true to wipe the paper trading arena")
+    return paper_scheduler.reset()
+
+
+@app.get("/api/model-feedback")
+def model_feedback_report() -> dict:
+    return get_model_feedback_report()
+
+
+@app.get("/api/global-echo")
+def global_echo(refresh: bool = Query(default=False)) -> dict:
+    try:
+        from .global_echo import compute_global_echo
+
+        return compute_global_echo(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Global Overnight Echo error: {exc}")
+
+
+@app.get("/api/committee")
+def committee_review(refresh: bool = Query(default=False)) -> dict:
+    try:
+        from .committee import attach_ai_memos, run_committee_review
+
+        return attach_ai_memos(run_committee_review(force_refresh=refresh, record_votes=True))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Investment Committee error: {exc}")
+
+
+@app.post("/api/committee/memo/{symbol}")
+def committee_ai_memo(symbol: str, force: bool = Query(default=False)) -> dict:
+    from .committee import generate_ai_memo
+    from .llm import LlmUnavailable
+
+    try:
+        return generate_ai_memo(symbol, force=force)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except LlmUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@app.get("/api/llm/status")
+def llm_status_endpoint() -> dict:
+    from .llm import llm_status
+
+    return llm_status()
+
+
+@app.get("/api/goal")
+def goal_dashboard(refresh: bool = Query(default=False)) -> dict:
+    from .goal_tracker import get_goal_dashboard, update_goal_tracker
+
+    try:
+        if refresh:
+            update_goal_tracker()
+        return get_goal_dashboard()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Goal Tracker error: {exc}")
+
+
+class GoalSettingsRequest(BaseModel):
+    annual_target_pct: Optional[float] = Field(default=None, ge=1, le=100)
+    stretch_target_pct: Optional[float] = Field(default=None, ge=1, le=150)
+    max_weekly_loss_rs: Optional[float] = Field(default=None, ge=0)
+    max_drawdown_pct: Optional[float] = Field(default=None, ge=1, le=60)
+    max_risk_per_trade_rs: Optional[float] = Field(default=None, ge=0)
+    max_total_swing_risk_rs: Optional[float] = Field(default=None, ge=0)
+    target_stock_count: Optional[int] = Field(default=None, ge=5, le=200)
+    consolidate_per_week: Optional[int] = Field(default=None, ge=0, le=20)
+
+
+@app.post("/api/goal/settings")
+def goal_settings(req: GoalSettingsRequest) -> dict:
+    from .goal_tracker import save_goal_settings
+
+    return save_goal_settings(req.model_dump(exclude_none=True))
+
+
+class GoalCheckRequest(BaseModel):
+    week: str = Field(..., min_length=10, max_length=10)
+    habit: str = Field(..., pattern="^(alerts|review)$")
+    done: bool
+
+
+@app.post("/api/goal/check")
+def goal_check(req: GoalCheckRequest) -> dict:
+    from .goal_tracker import set_manual_check
+
+    return set_manual_check(req.week, req.habit, req.done)
+
+
+class TradebookImportRequest(BaseModel):
+    raw_text: str = Field(..., min_length=10)
+
+
+@app.get("/api/coach")
+def coach_report(refresh: bool = Query(default=False)) -> dict:
+    try:
+        from .behavior_coach import compute_coach_report
+
+        return compute_coach_report(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Behaviour Coach error: {exc}")
+
+
+@app.post("/api/coach/tradebook")
+def coach_import_tradebook(req: TradebookImportRequest) -> dict:
+    from .behavior_coach import import_tradebook
+
+    try:
+        return import_tradebook(req.raw_text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/coach/clear")
+def coach_clear_tradebook() -> dict:
+    from .behavior_coach import clear_tradebook
+
+    return clear_tradebook()
 
 
 class ScanRequest(BaseModel):

@@ -78,10 +78,10 @@ def _ensure_feature_store_table() -> None:
             conn.close()
 
 
-def _log_daily_snapshots(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _log_daily_snapshots(rows: list[dict[str, Any]], snap_date: Optional[str] = None) -> dict[str, Any]:
     """Persist today's 7-engine feature vector per stock for future meta-learner training."""
     _ensure_feature_store_table()
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = snap_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     now_ts = time.time()
     with _db_lock:
         conn = sqlite3.connect(DB_PATH, check_same_thread=False)
@@ -165,6 +165,9 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
     ml_bt = ml_data.get("backtest") or {}
     ml_cfg = ml_data.get("config") or {}
     base_rate_pct = float(ml_bt.get("base_rate_pct") or 40.0)
+    from .model_feedback import get_active_multipliers, realtime_session_date
+
+    adaptive_mult = get_active_multipliers()
     target_pct = float(ml_cfg.get("target_pct") or 5.0)
     stop_pct = float(ml_cfg.get("stop_pct") or 4.0)
 
@@ -452,7 +455,9 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             has_l1 = False
 
         l1_prob = max(0.16, min(0.78, l1_prob))
-        cur_logit = _logit(l1_prob)
+        # Self-learning Layer-2: per-engine multipliers learned from realized paper outcomes
+        base_logit = _logit(base_rate_pct / 100.0)
+        cur_logit = base_logit + adaptive_mult["l1"] * (_logit(l1_prob) - base_logit)
         engines_agreeing = 1 if (l1_prob * 100.0 >= base_rate_pct + 2.0) else 0
         key_signals: list[str] = []
 
@@ -506,7 +511,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         d_quant = max(-0.35, min(0.45, d_quant))
         if d_quant >= 0.12:
             engines_agreeing += 1
-        step_quant_pct = _apply_step(d_quant)
+        step_quant_pct = _apply_step(d_quant * adaptive_mult["quant"])
 
         # =====================================================================
         # ENGINE 3: SMART MONEY, FII/MF AMC FLOWS & NSE ORDER WINS
@@ -550,7 +555,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         d_sm = max(-0.35, min(0.45, d_sm))
         if d_sm >= 0.12:
             engines_agreeing += 1
-        step_sm_pct = _apply_step(d_sm)
+        step_sm_pct = _apply_step(d_sm * adaptive_mult["sm"])
 
         # =====================================================================
         # ENGINE 4: CFA INSTITUTIONAL FORENSICS & VALUATION
@@ -605,7 +610,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         d_cfa = max(-0.30, min(0.38, d_cfa))
         if d_cfa >= 0.10:
             engines_agreeing += 1
-        step_cfa_pct = _apply_step(d_cfa)
+        step_cfa_pct = _apply_step(d_cfa * adaptive_mult["cfa"])
 
         # =====================================================================
         # ENGINE 5: TIME-SERIES SECTOR REGIME, SEASONALITY & ROTATION
@@ -655,7 +660,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
         d_ts = max(-0.32, min(0.30, d_ts))
         if d_ts >= 0.08:
             engines_agreeing += 1
-        step_ts_pct = _apply_step(d_ts)
+        step_ts_pct = _apply_step(d_ts * adaptive_mult["ts"])
 
         # =====================================================================
         # ENGINE 6: LIVE NEWS BUZZ & ANTI-HYPE / OVERBOUGHT GUARDRAIL
@@ -673,7 +678,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             d_buzz -= 0.22
             key_signals.append(f"Overbought RSI {rsi14:.0f} (Wait Dip)")
 
-        step_buzz_pct = _apply_step(d_buzz)
+        step_buzz_pct = _apply_step(d_buzz * adaptive_mult["buzz"])
 
         # =====================================================================
         # FINAL UNIFIED OMNI-ML OUTPUTS
@@ -761,6 +766,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
                     "final_omni_pct": omni_prob_pct,
                 },
                 "feature_vector": {
+                    "base_rate": round(base_rate_pct / 100.0, 4),
                     "l1_prob": round(l1_prob, 4),
                     "d_quant": round(d_quant, 3),
                     "d_sm": round(d_sm, 3),
@@ -776,7 +782,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
     items.sort(key=lambda x: (-x["omni_win_prob_pct"], -x["engines_agreeing"], -x["omni_ev_pct"]))
 
     # Layer 3: Log daily feature snapshots to SQLite
-    store_status = _log_daily_snapshots(items)
+    store_status = _log_daily_snapshots(items, snap_date=realtime_session_date())
 
     # Strip internal feature_vector from API payload to keep JSON lightweight
     public_items = [{k: v for k, v in it.items() if k != "feature_vector"} for it in items]
@@ -800,6 +806,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
             "layer1_base_rate_pct": base_rate_pct,
             "layer1_psr_pct": ((ml_bt.get("simulation") or {}).get("quant_audit") or {}).get("psr_pct"),
             "layer2_name": "7-Engine Bayesian Log-Odds Meta-Stacker",
+            "layer2_adaptive_multipliers": adaptive_mult,
             "layer3_feature_store": store_status,
         },
         "summary": {
