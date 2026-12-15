@@ -117,7 +117,7 @@ def compute_rl_chair_weights() -> dict[str, Any]:
         w_map = {a["arm"]: float(a.get("weight", 0.125)) for a in arms}
         if w_map:
             uniform = 1.0 / max(len(w_map), 1)
-            mom_avg = sum(w_map.get(k, uniform) for k in ("omni_ml", "fluid", "leadlag", "omni_global")) / 4.0
+            mom_avg = sum(w_map.get(k, uniform) for k in ("omni_ml", "fluid", "leadlag", "omni_global", "vol_pulse_3d")) / 5.0
             qual_w = w_map.get("cfa_quality", uniform)
             def_avg = sum(w_map.get(k, uniform) for k in ("sde", "consensus", "committee")) / 3.0
 
@@ -306,7 +306,19 @@ def build_cio_brief(
         agents = {a["agent"]: a for a in r["agents"]}
         bull_pts = agents["bull"].get("points") or []
         gap = r.get("next_open_forecast_pct")
-        timing = "Wait for dip (gap-up forecast)" if (gap is not None and float(gap) >= 1.2) else "Actionable on flat/dip"
+        v3 = r.get("volume_3d") or {}
+        if v3.get("footprint") in ("Climax Exhaustion", "Heavy Distribution"):
+            timing = f"Wait — {v3['footprint']} ({v3.get('rvol_1d', 1)}x vol)"
+        elif gap is not None and float(gap) >= 1.2:
+            timing = "Wait for dip (gap-up forecast)"
+        elif v3.get("pred_3d_mid") is not None:
+            timing = f"3D Vol Band ₹{v3['pred_3d_low']:.0f}–₹{v3['pred_3d_high']:.0f} ({v3['pred_3d_mid_pct']:+.1f}%)"
+        else:
+            timing = "Actionable on flat/dip"
+        vol_rank_bonus = (
+            2.5 if v3.get("signal") == "Bullish 3D Pulse"
+            else (-4.0 if v3.get("footprint") in ("Climax Exhaustion", "Heavy Distribution") else 0.0)
+        )
         entry_obj = {
             "symbol": sym,
             "sector": sec,
@@ -327,10 +339,10 @@ def build_cio_brief(
         if r["owned"] and verdict == "Add More":
             # Prefer underweight winners (< 2.5% weight) so portfolio balances out
             underweight_bonus = max(0.0, (2.5 - float(r["position_weight_pct"])) * 2.5)
-            entry_obj["_rank"] = float(r["composite"]) + underweight_bonus
+            entry_obj["_rank"] = float(r["composite"]) + underweight_bonus + vol_rank_bonus
             add_candidates.append(entry_obj)
         elif not r["owned"] and verdict == "Approve Buy":
-            entry_obj["_rank"] = float(r["composite"])
+            entry_obj["_rank"] = float(r["composite"]) + vol_rank_bonus
             fresh_candidates.append(entry_obj)
 
     add_candidates.sort(key=lambda x: -x["_rank"])
@@ -383,8 +395,12 @@ def build_cio_brief(
     if isinstance(gt, dict) and gt.get("settings"):
         wt = gt["settings"].get("weekly_target_inr")
         snaps = gt.get("week_snapshots") or []
-        if wt and snaps:
+        last_w = None
+        if isinstance(snaps, list) and snaps:
             last_w = snaps[-1]
+        elif isinstance(snaps, dict) and snaps:
+            last_w = snaps[sorted(snaps.keys())[-1]]
+        if wt and isinstance(last_w, dict):
             wpnl = last_w.get("pnl_inr")
             if wpnl is not None:
                 guardrails.append(f"Goal Tracker: latest week {_fmt_lakh(float(wpnl))} vs {_fmt_lakh(float(wt))} target.")

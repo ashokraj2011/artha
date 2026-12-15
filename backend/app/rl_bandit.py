@@ -54,6 +54,7 @@ ARM_IDS: list[str] = [
     "committee",
     "omni_global",
     "sde",
+    "vol_pulse_3d",
 ]
 
 ARM_LABELS: dict[str, str] = {
@@ -65,6 +66,7 @@ ARM_LABELS: dict[str, str] = {
     "committee": "Committee",
     "omni_global": "Omni + Global",
     "sde": "Price SDE",
+    "vol_pulse_3d": "Volume 3D Pulse",
 }
 
 CONTEXT_NAMES: list[str] = [

@@ -2179,6 +2179,260 @@ export interface RlBanditReport {
   updated_at: string | null
 }
 
+export interface AtlasNode {
+  id: string
+  col: number
+  layer: string
+  title: string
+  badge: string
+  metric: string
+  status: string
+  tab: string
+  color: string
+  plain_english: string
+  live_summary: string
+  feeds_into: string[]
+  when_to_check: string
+}
+
+export interface AtlasOverviewData {
+  clock: {
+    ist_time: string
+    phase: string
+    active_step: number
+    label: string
+  }
+  hero: {
+    stance: string
+    stance_summary: string
+    headline: string
+    regime_label: string
+    india_vix: number | null
+    nifty_20d_pct: number | null
+    global_cue_pct: number | null
+    holdings_count: number
+    target_holdings_count: number
+    equity_total_inr: number
+    freed_capital_inr: number
+    exits_count: number
+    exits_preview: string[]
+    buys_count: number
+    buys_preview: string[]
+    guardrails: string[]
+    evolution_gen: number
+    evolution_loops: string
+    auto_pilot: boolean
+    next_run: string
+    behaviour_score: number | null
+    weekly_goal_inr: number | null
+  }
+  nodes: AtlasNode[]
+  edges: Array<{ from: string; to: string }>
+  routine: Array<{
+    step: number
+    window: string
+    title: string
+    summary: string
+    tabs: Array<{ label: string; tab: string }>
+  }>
+  quick_xray_symbols: string[]
+}
+
+export interface StockXrayData {
+  found: boolean
+  symbol: string
+  message?: string
+  name?: string
+  sector?: string
+  price?: number | null
+  policy_excluded?: boolean
+  holding?: {
+    owned: boolean
+    qty: number
+    avg_cost: number | null
+    cur_val: number
+    pnl_pct: number | null
+    weight_pct: number
+  }
+  engines?: {
+    committee: {
+      verdict: string
+      composite: number | null
+      bull: number | null
+      bear: number | null
+      cfa: number | null
+      risk: number | null
+      headline: string | null
+    }
+    omni_ml: {
+      win_prob_pct: number | null
+      verdict: string | null
+      engines_agreeing: number | null
+      setup_type: string | null
+      stop_loss: number | null
+      target: number | null
+    }
+    fluid: {
+      verdict: string | null
+      score: number | null
+      peclet: number | null
+      regime: string | null
+    }
+    sde: {
+      p_up_pct: number | null
+      ev_pct: number | null
+      vol_pct: number | null
+      jump_risk: boolean | null
+      regime: string | null
+    }
+    global_echo: {
+      pred_gap_pct: number | null
+      oos_hit_pct: number | null
+      mode: string | null
+    }
+    cfa_fund: {
+      grade: string | null
+      mos_pct: number | null
+      pe: number | null
+      roe_pct: number | null
+      rev_growth_pct: number | null
+    }
+    lead_lag: {
+      active_echo: string
+    }
+    volume_3d?: {
+      signal: string | null
+      footprint: string | null
+      pred_low: number | null
+      pred_mid: number | null
+      pred_high: number | null
+      pred_mid_pct: number | null
+      p_up_pct: number | null
+      rvol_1d: number | null
+    }
+  }
+}
+
+export interface LivingOrganMeta {
+  id: string
+  ticker: string
+  short_name: string
+  name: string
+  color: string
+  portfolio: {
+    weight_pct: number
+    value_inr: number
+    count: number
+    stocks: Array<{ symbol: string; value_inr: number; weight_pct: number; pnl_pct: number }>
+  }
+}
+
+export interface LivingOrganDay {
+  c: number
+  r1: number
+  r5: number
+  r20: number
+  a20: number
+  rs: number
+  rm: number
+  en: number
+  fl: number
+  vit: number
+  ph: 'Thriving' | 'Awakening' | 'Fatiguing' | 'Draining'
+}
+
+export interface LivingFrame {
+  date: string
+  heart: {
+    close: number
+    r1: number
+    r5: number
+    r20: number
+    vs50: number
+    vix: number
+    bpm: number
+    health: number
+    regime: string
+    breadth_thriving: number
+    portfolio_vitality: number
+  }
+  inflow: string[]
+  outflow: string[]
+  organs: Record<string, LivingOrganDay>
+}
+
+export interface LivingExchangeData {
+  updated_at: string
+  elapsed_seconds: number
+  sessions: number
+  start_date: string
+  end_date: string
+  organs: LivingOrganMeta[]
+  events: Array<{ idx: number; date: string; label: string; kind: string }>
+  frames: LivingFrame[]
+}
+
+export interface VolumePulseStock {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  as_of: string
+  price: number
+  pred_3d_low: number
+  pred_3d_mid: number
+  pred_3d_high: number
+  pred_3d_low_pct: number
+  pred_3d_mid_pct: number
+  pred_3d_high_pct: number
+  p_up_1_5_pct: number
+  p_positive_pct: number
+  signal: string
+  footprint: string
+  footprint_reason: string
+  rvol_1d: number
+  cmf_5d: number
+  clv_1d: number
+  vwap5_dist_atr: number
+  rsi2: number
+  vdu_pullback: number
+  fusion_nudge_pct: number
+  fusion_notes: string[]
+  stop_3d: number
+  target_3d: number
+}
+
+export interface VolumePulseData {
+  updated_at: string
+  elapsed_seconds: number
+  horizon_days: number
+  up_threshold_pct: number
+  stocks_modeled: number
+  oos_validation: {
+    train_rows: number
+    test_rows: number
+    train_end: string
+    test_start: string
+    purge_days: number
+    oos_auc_up_1_5: number
+    oos_auc_positive: number
+    oos_spearman_ic: number
+    top_decile_avg_3d_pct: number
+    bottom_decile_avg_3d_pct: number
+    decile_spread_pct: number
+    top_decile_hit_pct: number
+    base_up_rate_pct: number
+    band_p10_p90_coverage_pct: number
+    honest_verdict: string
+  }
+  top_features: Array<{ feature: string; label: string; coef: number }>
+  footprint_counts: Record<string, number>
+  top_bullish: VolumePulseStock[]
+  top_caution: VolumePulseStock[]
+  holdings_pulse: VolumePulseStock[]
+  stocks: VolumePulseStock[]
+}
+
 export interface EvolutionReport {
   generation: number
   loops_active: number

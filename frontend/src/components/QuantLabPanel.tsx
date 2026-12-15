@@ -27,6 +27,7 @@ import { FluidDynamicsPanel } from './FluidDynamicsPanel'
 import { LeadLagPanel } from './LeadLagPanel'
 import { GlobalEchoPanel } from './GlobalEchoPanel'
 import { SdeLabPanel } from './SdeLabPanel'
+import { VolumePulsePanel } from './VolumePulsePanel'
 
 interface QuantLabPanelProps {
   data: PortfolioQuantLabData | null
@@ -38,7 +39,7 @@ interface QuantLabPanelProps {
   onSelectStock: (symbol: string) => void
 }
 
-type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag' | 'echo' | 'sde'
+type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag' | 'echo' | 'sde' | 'vol3d'
 type StockQuickFilter = 'all' | 'squeeze' | 'high_psr' | 'trending' | 'mean_rev'
 type SortKey = 'quant_score' | 'capped_alloc_pct' | 'psr_pct' | 'sharpe_ann' | 'garch_vol_pct' | 'vol_drag_pct' | 'slip_5l_bps'
 
@@ -234,9 +235,20 @@ export function QuantLabPanel({
                 <Sigma className="h-3.5 w-3.5" />
                 Price Equations
               </button>
+              <button
+                onClick={() => setScope('vol3d')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  scope === 'vol3d'
+                    ? 'border border-rose-400/50 bg-rose-500/20 text-rose-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" />
+                Volume 3D Pulse
+              </button>
             </div>
 
-            {scope !== 'fluid' && scope !== 'leadlag' && scope !== 'echo' && scope !== 'sde' && (
+            {scope !== 'fluid' && scope !== 'leadlag' && scope !== 'echo' && scope !== 'sde' && scope !== 'vol3d' && (
               <button
                 onClick={() => (scope === 'nifty100' ? onRefreshNifty100() : onRefreshPortfolio())}
                 disabled={scope === 'nifty100' ? loadingNifty100 : loading}
@@ -323,6 +335,7 @@ export function QuantLabPanel({
       {scope === 'leadlag' && <LeadLagPanel onSelectStock={onSelectStock} />}
       {scope === 'echo' && <GlobalEchoPanel onSelectStock={onSelectStock} />}
       {scope === 'sde' && <SdeLabPanel onSelectStock={onSelectStock} />}
+      {scope === 'vol3d' && <VolumePulsePanel onSelectStock={onSelectStock} />}
 
       {/* ===================================================================== */}
       {/* VIEW A: FULL NIFTY 100 MARKET QUANT LAB (100 STOCKS)                  */}

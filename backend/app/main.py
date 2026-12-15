@@ -197,6 +197,46 @@ def evolution_run(force_layer1: bool = Query(default=False)) -> dict:
         raise HTTPException(status_code=500, detail=f"Evolution run error: {exc}")
 
 
+@app.get("/api/atlas")
+def atlas_overview() -> dict:
+    from .atlas import get_atlas_overview
+
+    try:
+        return get_atlas_overview()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Artha Atlas error: {exc}")
+
+
+@app.get("/api/atlas/xray/{symbol}")
+def atlas_stock_xray(symbol: str) -> dict:
+    from .atlas import get_stock_xray
+
+    try:
+        return get_stock_xray(symbol)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Stock X-Ray error: {exc}")
+
+
+@app.get("/api/quant/volume-pulse")
+def quant_volume_pulse(refresh: bool = Query(default=False)) -> dict:
+    from .volume_pulse import compute_volume_pulse
+
+    try:
+        return compute_volume_pulse(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"3-Day Volume Price Pulse error: {exc}")
+
+
+@app.get("/api/living-exchange")
+def living_exchange(refresh: bool = Query(default=False)) -> dict:
+    from .living_exchange import compute_living_exchange
+
+    try:
+        return compute_living_exchange(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Living Exchange error: {exc}")
+
+
 @app.get("/api/llm/status")
 def llm_status_endpoint() -> dict:
     from .llm import llm_status

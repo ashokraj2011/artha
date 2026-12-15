@@ -94,6 +94,14 @@ def _bull(ctx: dict[str, Any]) -> dict[str, Any]:
     if (_f(sde.get("p_up_std_pct"), 0) or 0) >= 52:
         s += 4
         pts.append(f"Price equation: {sde['p_up_std_pct']:.0f}% odds of +5% before -4% (base ~44%)")
+    vp = ctx.get("vol_pulse") or {}
+    if vp:
+        if vp.get("signal") == "Bullish 3D Pulse":
+            s += 5
+            pts.append(f"Volume 3D Pulse: {vp['pred_3d_mid_pct']:+.1f}% expected in 3d (P+1.5% {vp['p_up_1_5_pct']}%, {vp['rvol_1d']}x vol)")
+        if vp.get("footprint") in ("Breakout Surge", "Dry-Up Pullback", "Stealth Accumulation"):
+            s += 4
+            pts.append(f"Volume footprint: {vp['footprint']} ({vp['rvol_1d']}x vol)")
     rev = _f(fund.get("revenue_growth_pct"))
     eps = _f(fund.get("earnings_growth_pct"))
     if rev is not None and rev >= 20:
@@ -179,6 +187,12 @@ def _bear(ctx: dict[str, Any]) -> dict[str, Any]:
         add(4.0, f"Only middling model odds ({prob:.0f}%)")
     if (_f(sde.get("p_dn_std_pct"), 0) or 0) >= 52:
         add(5.0, f"Price equation: {sde['p_dn_std_pct']:.0f}% odds of -4% before +5%")
+    vp = ctx.get("vol_pulse") or {}
+    if vp:
+        if vp.get("footprint") in ("Heavy Distribution", "Climax Exhaustion"):
+            add(6.0, f"Volume warning: {vp['footprint']} ({vp['rvol_1d']}x vol)")
+        elif vp.get("signal") == "Fade / Caution" and (_f(vp.get("pred_3d_mid_pct"), 0) or 0) <= -0.35:
+            add(4.0, f"Volume 3D Pulse flags short-term fade ({vp['pred_3d_mid_pct']:+.1f}% in 3d)")
     vol = _f(sde.get("vol_now_pct"))
     if vol is not None and vol >= 45:
         add(5.0, f"Very volatile right now ({vol:.0f}% annualised)")
@@ -386,6 +400,7 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
     leadlag = get_portfolio_state("lead_lag_echo_v1") or {}
     echo = get_portfolio_state("global_echo_v1") or {}
     sde_map = {x["symbol"]: x for x in ((get_portfolio_state("sde_lab_v1") or {}).get("stocks") or [])}
+    vp_map = {x["symbol"]: x for x in ((get_portfolio_state("volume_pulse_3d_v1") or {}).get("stocks") or [])}
 
 
     omni_items = omni.get("items") or []
@@ -422,6 +437,7 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
     universe: set[str] = set()
     universe |= {x["symbol"] for x in sorted(omni_items, key=lambda z: -float(z.get("omni_win_prob_pct") or 0))[:30]}
     universe |= {x["symbol"] for x in sorted(fluid.get("stocks") or [], key=lambda z: -float(z.get("fluid_score") or 0))[:12]}
+    universe |= {x["symbol"] for x in vp_map.values() if x.get("signal") == "Bullish 3D Pulse"}
     universe |= set(list(echo_edges.keys())[:12])
     universe |= {r["symbol"] for r in YOUNG_NICHE_RADAR}
     universe |= set(pf_map.keys())
@@ -437,6 +453,7 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
             "fl": fluid_map.get(sym) or {},
             "echo": echo_map.get(sym),
             "sde": sde_map.get(sym),
+            "vol_pulse": vp_map.get(sym),
             "sector_median_pe": sector_median_pe.get(om.get("sector") or ""),
             "sector_outflow": tick_to_fluid.get(_sector_index_for(om.get("sector") or "") or "") in outflow_ids,
             "echo_edges": sorted(echo_edges.get(sym, []), key=lambda e: -float(e.get("echo_score") or 0)),
@@ -463,6 +480,20 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
             "omni_win_prob_pct": om.get("omni_win_prob_pct"),
             "next_open_forecast_pct": (echo_map.get(sym) or {}).get("predicted_gap_pct"),
             "next_open_forecast_basis": echo.get("mode"),
+            "volume_3d": (
+                {
+                    "signal": vp_map[sym]["signal"],
+                    "footprint": vp_map[sym]["footprint"],
+                    "pred_3d_low": vp_map[sym]["pred_3d_low"],
+                    "pred_3d_mid": vp_map[sym]["pred_3d_mid"],
+                    "pred_3d_high": vp_map[sym]["pred_3d_high"],
+                    "pred_3d_mid_pct": vp_map[sym]["pred_3d_mid_pct"],
+                    "p_up_1_5_pct": vp_map[sym]["p_up_1_5_pct"],
+                    "rvol_1d": vp_map[sym]["rvol_1d"],
+                }
+                if sym in vp_map
+                else None
+            ),
             "agents": [bull, bear, cfa, risk],
             **chair,
         })

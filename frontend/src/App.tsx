@@ -73,6 +73,8 @@ import { SectorRotationPanel } from './components/SectorRotationPanel'
 import { WatchlistTrackerSection } from './components/WatchlistTrackerSection'
 import { PaperTradingPanel } from './components/PaperTradingPanel'
 import { CommitteePanel } from './components/CommitteePanel'
+import { ArthaAtlasPanel } from './components/ArthaAtlasPanel'
+import { LivingExchangePanel } from './components/LivingExchangePanel'
 import { BehaviourCoachPanel } from './components/BehaviourCoachPanel'
 import { GoalTrackerPanel } from './components/GoalTrackerPanel'
 import { PortfolioSection } from './components/PortfolioSection'
@@ -112,10 +114,10 @@ import type {
   ZerodhaStatus,
 } from './types'
 
-type PageViewMode = 'brief' | 'omni' | 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner' | 'paper' | 'committee' | 'coach' | 'goal'
+type PageViewMode = 'atlas' | 'living' | 'brief' | 'omni' | 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner' | 'paper' | 'committee' | 'coach' | 'goal'
 
 export default function App() {
-  const [viewMode, setViewMode] = useState<PageViewMode>('brief')
+  const [viewMode, setViewMode] = useState<PageViewMode>('atlas')
   const [pulse, setPulse] = useState<MarketPulse | null>(null)
   const [refreshingPulse, setRefreshingPulse] = useState(false)
 
@@ -851,6 +853,8 @@ export default function App() {
           <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-800 bg-slate-900/70 p-1">
             {(
               [
+                ['atlas', 'Artha Atlas', Compass, 'border-cyan-400/60 bg-gradient-to-r from-cyan-500/25 to-emerald-500/25 text-cyan-100'],
+                ['living', 'Living Exchange', HeartPulse, 'border-emerald-400/60 bg-gradient-to-r from-emerald-500/25 to-teal-500/25 text-emerald-100'],
                 ['brief', "Today's Brief", Sparkles, 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'],
                 ['goal', 'Goal Tracker', Goal, 'border-lime-400/50 bg-lime-500/20 text-lime-200'],
                 ['omni', 'Omni ML', Cpu, 'border-emerald-400/55 bg-gradient-to-r from-emerald-500/25 to-violet-500/25 text-emerald-200'],
@@ -899,7 +903,20 @@ export default function App() {
       </div>
 
       <main className="mx-auto max-w-[1440px] space-y-8 px-4 py-6 sm:px-6">
-        {/* DEFAULT LANDING VIEW: TODAY'S 60-SECOND ACTION BRIEF */}
+        {/* #1 DEFAULT LANDING VIEW: ARTHA ATLAS (ONE PLACE TO UNDERSTAND EVERYTHING) */}
+        {viewMode === 'atlas' && (
+          <ArthaAtlasPanel
+            onNavigateTab={(tab) => setViewMode(tab as PageViewMode)}
+            onSelectStock={(sym) => setSelectedSymbol(sym)}
+          />
+        )}
+
+        {/* LIVING EXCHANGE: ANIMATED NSE CIRCULATORY ORGANISM + 1Y PLAYABLE TIMELINE */}
+        {viewMode === 'living' && (
+          <LivingExchangePanel onSelectStock={(sym) => setSelectedSymbol(sym)} />
+        )}
+
+        {/* TODAY'S 60-SECOND ACTION BRIEF */}
         {viewMode === 'brief' && (
           <DailyActionBrief
             pulse={pulse}

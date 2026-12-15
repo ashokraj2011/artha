@@ -109,6 +109,28 @@ function ReviewCard({
           <div className="text-[10px] text-slate-500">
             {r.sector} · ₹{r.price} · Omni {r.omni_win_prob_pct}%{r.pnl_pct !== null ? ` · Your P&L ${fmt(r.pnl_pct)}` : ''}
           </div>
+          {(() => {
+            const v3 = (r as CommitteeReview & {
+              volume_3d?: {
+                pred_3d_low: number
+                pred_3d_mid: number
+                pred_3d_high: number
+                pred_3d_mid_pct: number
+                footprint: string
+                rvol_1d: number
+              } | null
+            }).volume_3d
+            if (!v3) return null
+            return (
+              <div className="mt-1 font-mono-num text-[10px] text-slate-400">
+                3D Vol Band:{' '}
+                <span className={v3.pred_3d_mid_pct >= 0 ? 'font-semibold text-emerald-300' : 'font-semibold text-rose-300'}>
+                  ₹{v3.pred_3d_low}–₹{v3.pred_3d_high} ({v3.pred_3d_mid_pct >= 0 ? '+' : ''}{v3.pred_3d_mid_pct}%)
+                </span>{' '}
+                · {v3.footprint} ({v3.rvol_1d}×)
+              </div>
+            )
+          })()}
         </div>
         <div className="text-right">
           <div className="font-mono-num text-xl font-black text-white">{r.composite.toFixed(0)}</div>

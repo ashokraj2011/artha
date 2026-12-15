@@ -29,6 +29,7 @@ const STRAT_COLORS: Record<string, string> = {
   omni_global: '#2dd4bf',
   sde: '#c084fc',
   rl_bandit: '#facc15',
+  vol_pulse_3d: '#f43f5e',
   benchmark: '#94a3b8',
 }
 

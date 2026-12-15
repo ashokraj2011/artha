@@ -100,7 +100,12 @@ STRATEGY_DEFS: list[dict[str, str]] = [
     {
         "id": "rl_bandit",
         "name": "RL Contextual Bandit",
-        "description": "Discounted LinUCB reinforcement-learning meta-allocator: reads today's market regime (HMM, VIX, NIFTY trend, Fluid breadth, global cue) and allocates across all 8 bots by learned regime alpha + UCB exploration.",
+        "description": "Discounted LinUCB reinforcement-learning meta-allocator: reads today's market regime (HMM, VIX, NIFTY trend, Fluid breadth, global cue) and allocates across all base bots by learned regime alpha + UCB exploration.",
+    },
+    {
+        "id": "vol_pulse_3d",
+        "name": "Volume 3D Pulse",
+        "description": "Short-horizon 3-day volume microstructure predictor (CLV, CMF, RVOL, VDU pullbacks, VWAP, OBV divergence) fused with Global Echo & Fluid; fast 3-session holds.",
     },
 ]
 STRATEGY_IDS = [d["id"] for d in STRATEGY_DEFS]
@@ -537,7 +542,26 @@ def _build_candidates(signal_date: Optional[str] = None) -> tuple[dict[str, list
     except Exception as exc:
         logger.warning("Paper trading: committee review failed: %s", exc)
 
-    # 9. RL Contextual Bandit Meta-Allocator (LinUCB over all 8 base arms)
+    # 9. Volume 3D Pulse bot (short 3-session holds)
+    try:
+        from .volume_pulse import compute_volume_pulse
+
+        vp = compute_volume_pulse(force_refresh=True)
+        for s in vp.get("stocks") or []:
+            if s.get("signal") == "Bullish 3D Pulse":
+                cands["vol_pulse_3d"].append(_candidate(
+                    s["symbol"], s["price"],
+                    float(s["p_up_1_5_pct"]) + float(s["pred_3d_mid_pct"]) * 6.0,
+                    s.get("stop_3d"), s.get("target_3d"),
+                    f"3D Pulse {s['pred_3d_mid_pct']:+.1f}% (P+1.5% {s['p_up_1_5_pct']}%) · {s['footprint']} · RVOL {s['rvol_1d']}x",
+                    s.get("sector", ""),
+                    max_hold=3,
+                ))
+        cands["vol_pulse_3d"].sort(key=lambda c: c["score"], reverse=True)
+    except Exception as exc:
+        logger.warning("Paper trading: Volume 3D Pulse failed: %s", exc)
+
+    # 10. RL Contextual Bandit Meta-Allocator (LinUCB over all base arms)
     try:
         s_date = signal_date or _signal_session_date()
         rl_cands, rl_meta = build_bandit_candidates(cands, s_date, fluid_data=fluid, global_echo_data=echo_data)

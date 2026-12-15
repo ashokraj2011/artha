@@ -505,6 +505,30 @@ export async function runEvolutionCheck(forceLayer1 = false): Promise<import('./
   return res.json()
 }
 
+export async function fetchAtlasOverview(): Promise<import('./types').AtlasOverviewData> {
+  const res = await fetch(`${API_BASE}/atlas`)
+  if (!res.ok) throw new Error('Failed to load Artha Atlas')
+  return res.json()
+}
+
+export async function fetchStockXray(symbol: string): Promise<import('./types').StockXrayData> {
+  const res = await fetch(`${API_BASE}/atlas/xray/${encodeURIComponent(symbol)}`)
+  if (!res.ok) throw new Error(`Failed to fetch X-Ray for ${symbol}`)
+  return res.json()
+}
+
+export async function fetchVolumePulse(refresh = false): Promise<import('./types').VolumePulseData> {
+  const res = await fetch(`${API_BASE}/quant/volume-pulse${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to compute 3-Day Volume Price Pulse')
+  return res.json()
+}
+
+export async function fetchLivingExchange(refresh = false): Promise<import('./types').LivingExchangeData> {
+  const res = await fetch(`${API_BASE}/living-exchange${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to load Living Exchange timeline')
+  return res.json()
+}
+
 export async function fetchCoachReport(refresh = false): Promise<import('./types').CoachReport> {
   const res = await fetch(`${API_BASE}/coach${refresh ? '?refresh=true' : ''}`)
   if (!res.ok) throw new Error('Failed to compute Behaviour Coach report')
