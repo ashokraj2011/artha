@@ -65,6 +65,7 @@ def get_atlas_overview() -> dict[str, Any]:
     echo = get_portfolio_state("global_echo_v1") or {}
     sde = get_portfolio_state("sde_lab_v1") or {}
     vp = get_portfolio_state("volume_pulse_3d_v1") or {}
+    nn = get_portfolio_state("neural_pattern_v1") or {}
     ql = get_portfolio_state("portfolio_quant_lab_v1") or {}
     venn = get_portfolio_state("smart_money_venn_ml_v2") or get_portfolio_state("smart_money_venn_ml_v1") or {}
     paper = get_portfolio_state("paper_trading_v1") or {}
@@ -260,6 +261,21 @@ def get_atlas_overview() -> dict[str, Any]:
             "when_to_check": "Autopilot (retrains weekly)",
         },
         {
+            "id": "neural_cnn",
+            "col": 2,
+            "layer": "AI Fusion",
+            "title": "Neural 1D-CNN + Attention",
+            "badge": f"PyTorch · {len(nn.get('top_buys') or [])} Neural Buys",
+            "metric": f"AUC {((nn.get('oos_validation') or {}).get('oos_auc')) or '—'}",
+            "status": "live",
+            "tab": "quant",
+            "color": "#e879f9",
+            "plain_english": "A true deep-learning Multi-Scale 1D-CNN + Temporal Attention neural network trained on Apple Silicon GPU that reads raw 30-day candlestick, volume & alpha shapes directly (spotting coils, bases, and breakouts trees miss).",
+            "live_summary": (nn.get("oos_validation") or {}).get("honest_verdict") or "Open Quant Lab → Neural Pattern Net to inspect 30-day attention heatmaps.",
+            "feeds_into": ["Investment Committee", "Bot #11 Neural Pattern Net", "RL Contextual Bandit"],
+            "when_to_check": "Chart pattern confirmation",
+        },
+        {
             "id": "omni_ml",
             "col": 2,
             "layer": "AI Fusion",
@@ -398,6 +414,8 @@ def get_atlas_overview() -> dict[str, Any]:
         {"from": "volume_pulse", "to": "paper_arena"},
         {"from": "volume_pulse", "to": "rl_bandit"},
         {"from": "layer1_ml", "to": "omni_ml"},
+        {"from": "neural_cnn", "to": "committee"},
+        {"from": "neural_cnn", "to": "paper_arena"},
         {"from": "omni_ml", "to": "committee"},
         {"from": "committee", "to": "paper_arena"},
         {"from": "omni_ml", "to": "paper_arena"},

@@ -529,6 +529,12 @@ export async function fetchLivingExchange(refresh = false): Promise<import('./ty
   return res.json()
 }
 
+export async function fetchNeuralPatternNet(refresh = false): Promise<import('./types').NeuralPatternData> {
+  const res = await fetch(`${API_BASE}/quant/neural-net${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to run Neural Pattern Net')
+  return res.json()
+}
+
 export async function fetchCoachReport(refresh = false): Promise<import('./types').CoachReport> {
   const res = await fetch(`${API_BASE}/coach${refresh ? '?refresh=true' : ''}`)
   if (!res.ok) throw new Error('Failed to compute Behaviour Coach report')

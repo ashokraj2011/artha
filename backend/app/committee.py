@@ -102,6 +102,10 @@ def _bull(ctx: dict[str, Any]) -> dict[str, Any]:
         if vp.get("footprint") in ("Breakout Surge", "Dry-Up Pullback", "Stealth Accumulation"):
             s += 4
             pts.append(f"Volume footprint: {vp['footprint']} ({vp['rvol_1d']}x vol)")
+    nn_row = ctx.get("neural") or {}
+    if nn_row and nn_row.get("oos_gate_passed") and nn_row.get("signal") == "Neural Buy":
+        s += 5
+        pts.append(f"Neural 1D-CNN: {nn_row['neural_win_prob_pct']}% 10d alpha odds ({nn_row['pattern']})")
     rev = _f(fund.get("revenue_growth_pct"))
     eps = _f(fund.get("earnings_growth_pct"))
     if rev is not None and rev >= 20:
@@ -193,6 +197,9 @@ def _bear(ctx: dict[str, Any]) -> dict[str, Any]:
             add(6.0, f"Volume warning: {vp['footprint']} ({vp['rvol_1d']}x vol)")
         elif vp.get("signal") == "Fade / Caution" and (_f(vp.get("pred_3d_mid_pct"), 0) or 0) <= -0.35:
             add(4.0, f"Volume 3D Pulse flags short-term fade ({vp['pred_3d_mid_pct']:+.1f}% in 3d)")
+    nn_row = ctx.get("neural") or {}
+    if nn_row and nn_row.get("oos_gate_passed") and nn_row.get("signal") == "Neural Caution":
+        add(5.0, f"Neural 1D-CNN warns: {nn_row['pattern']} ({nn_row['neural_win_prob_pct']}% 10d alpha odds)")
     vol = _f(sde.get("vol_now_pct"))
     if vol is not None and vol >= 45:
         add(5.0, f"Very volatile right now ({vol:.0f}% annualised)")
@@ -401,6 +408,9 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
     echo = get_portfolio_state("global_echo_v1") or {}
     sde_map = {x["symbol"]: x for x in ((get_portfolio_state("sde_lab_v1") or {}).get("stocks") or [])}
     vp_map = {x["symbol"]: x for x in ((get_portfolio_state("volume_pulse_3d_v1") or {}).get("stocks") or [])}
+    nn_state = get_portfolio_state("neural_pattern_v1") or {}
+    nn_oos_ok = float((nn_state.get("oos_validation") or {}).get("oos_auc") or 0) >= 0.525
+    nn_map = {x["symbol"]: {**x, "oos_gate_passed": nn_oos_ok} for x in (nn_state.get("stocks") or [])}
 
 
     omni_items = omni.get("items") or []
@@ -454,6 +464,7 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
             "echo": echo_map.get(sym),
             "sde": sde_map.get(sym),
             "vol_pulse": vp_map.get(sym),
+            "neural": nn_map.get(sym),
             "sector_median_pe": sector_median_pe.get(om.get("sector") or ""),
             "sector_outflow": tick_to_fluid.get(_sector_index_for(om.get("sector") or "") or "") in outflow_ids,
             "echo_edges": sorted(echo_edges.get(sym, []), key=lambda e: -float(e.get("echo_score") or 0)),

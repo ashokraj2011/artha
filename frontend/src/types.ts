@@ -2313,6 +2313,62 @@ export interface StockXrayData {
   }
 }
 
+export interface NeuralPatternStock {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  as_of: string
+  price: number
+  neural_win_prob_pct: number
+  expected_10d_pct: number
+  signal: string
+  pattern: string
+  attention_focus: string
+  attention_30d: number[]
+  stop_loss: number
+  target_price: number
+  omni_win_prob_pct: number | null
+}
+
+export interface NeuralPatternData {
+  updated_at: string
+  elapsed_seconds: number
+  architecture: {
+    name: string
+    device: string
+    parameters: number
+    input_shape: string
+    horizon_days: number
+    target: string
+    best_epoch: number
+    prod_epoch: number
+    weights_saved: boolean
+  }
+  oos_validation: {
+    train_sequences: number
+    val_sequences: number
+    test_sequences: number
+    train_end: string
+    test_start: string
+    purge_days: number
+    oos_auc: number
+    oos_spearman_ic: number
+    top_decile_avg_10d_pct: number
+    bottom_decile_avg_10d_pct: number
+    decile_spread_pct: number
+    top_decile_hit_pct: number
+    base_hit_rate_pct: number
+    honest_verdict: string
+  }
+  stocks_scored: number
+  pattern_counts: Record<string, number>
+  top_buys: NeuralPatternStock[]
+  top_caution: NeuralPatternStock[]
+  holdings_neural: NeuralPatternStock[]
+  stocks: NeuralPatternStock[]
+}
+
 export interface LivingOrganMeta {
   id: string
   ticker: string

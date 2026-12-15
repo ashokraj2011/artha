@@ -237,6 +237,16 @@ def living_exchange(refresh: bool = Query(default=False)) -> dict:
         raise HTTPException(status_code=500, detail=f"Living Exchange error: {exc}")
 
 
+@app.get("/api/quant/neural-net")
+def quant_neural_net(refresh: bool = Query(default=False)) -> dict:
+    from .neural_net import compute_neural_pattern_net
+
+    try:
+        return compute_neural_pattern_net(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Neural Pattern Net error: {exc}")
+
+
 @app.get("/api/llm/status")
 def llm_status_endpoint() -> dict:
     from .llm import llm_status

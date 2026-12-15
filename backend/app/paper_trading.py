@@ -107,6 +107,11 @@ STRATEGY_DEFS: list[dict[str, str]] = [
         "name": "Volume 3D Pulse",
         "description": "Short-horizon 3-day volume microstructure predictor (CLV, CMF, RVOL, VDU pullbacks, VWAP, OBV divergence) fused with Global Echo & Fluid; fast 3-session holds.",
     },
+    {
+        "id": "neural_cnn",
+        "name": "Neural Pattern Net (1D-CNN)",
+        "description": "PyTorch Multi-Scale 1D-CNN + Temporal Attention reading raw 30-day × 8-channel candlestick, volume & relative-strength shapes; 10-session holds.",
+    },
 ]
 STRATEGY_IDS = [d["id"] for d in STRATEGY_DEFS]
 
@@ -561,7 +566,26 @@ def _build_candidates(signal_date: Optional[str] = None) -> tuple[dict[str, list
     except Exception as exc:
         logger.warning("Paper trading: Volume 3D Pulse failed: %s", exc)
 
-    # 10. RL Contextual Bandit Meta-Allocator (LinUCB over all base arms)
+    # 10. Neural Pattern Net (PyTorch 1D-CNN + Temporal Attention, 10-session holds)
+    try:
+        from .neural_net import compute_neural_pattern_net
+
+        nn_res = compute_neural_pattern_net(force_refresh=False)
+        for s in nn_res.get("stocks") or []:
+            if s.get("signal") == "Neural Buy":
+                cands["neural_cnn"].append(_candidate(
+                    s["symbol"], s["price"],
+                    float(s["neural_win_prob_pct"]) + float(s["expected_10d_pct"]) * 2.5,
+                    s.get("stop_loss"), s.get("target_price"),
+                    f"Neural 1D-CNN {s['neural_win_prob_pct']}% (10D {s['expected_10d_pct']:+.1f}%) · {s['pattern']} · {s['attention_focus']}",
+                    s.get("sector", ""),
+                    max_hold=10,
+                ))
+        cands["neural_cnn"].sort(key=lambda c: c["score"], reverse=True)
+    except Exception as exc:
+        logger.warning("Paper trading: Neural Pattern Net failed: %s", exc)
+
+    # 11. RL Contextual Bandit Meta-Allocator (LinUCB over all base arms)
     try:
         s_date = signal_date or _signal_session_date()
         rl_cands, rl_meta = build_bandit_candidates(cands, s_date, fluid_data=fluid, global_echo_data=echo_data)

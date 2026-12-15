@@ -28,6 +28,7 @@ import { LeadLagPanel } from './LeadLagPanel'
 import { GlobalEchoPanel } from './GlobalEchoPanel'
 import { SdeLabPanel } from './SdeLabPanel'
 import { VolumePulsePanel } from './VolumePulsePanel'
+import { NeuralPatternPanel } from './NeuralPatternPanel'
 
 interface QuantLabPanelProps {
   data: PortfolioQuantLabData | null
@@ -39,7 +40,7 @@ interface QuantLabPanelProps {
   onSelectStock: (symbol: string) => void
 }
 
-type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag' | 'echo' | 'sde' | 'vol3d'
+type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag' | 'echo' | 'sde' | 'vol3d' | 'neural'
 type StockQuickFilter = 'all' | 'squeeze' | 'high_psr' | 'trending' | 'mean_rev'
 type SortKey = 'quant_score' | 'capped_alloc_pct' | 'psr_pct' | 'sharpe_ann' | 'garch_vol_pct' | 'vol_drag_pct' | 'slip_5l_bps'
 
@@ -246,9 +247,20 @@ export function QuantLabPanel({
                 <Activity className="h-3.5 w-3.5" />
                 Volume 3D Pulse
               </button>
+              <button
+                onClick={() => setScope('neural')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  scope === 'neural'
+                    ? 'border border-fuchsia-400/50 bg-fuchsia-500/20 text-fuchsia-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Neural 1D-CNN
+              </button>
             </div>
 
-            {scope !== 'fluid' && scope !== 'leadlag' && scope !== 'echo' && scope !== 'sde' && scope !== 'vol3d' && (
+            {scope !== 'fluid' && scope !== 'leadlag' && scope !== 'echo' && scope !== 'sde' && scope !== 'vol3d' && scope !== 'neural' && (
               <button
                 onClick={() => (scope === 'nifty100' ? onRefreshNifty100() : onRefreshPortfolio())}
                 disabled={scope === 'nifty100' ? loadingNifty100 : loading}
@@ -336,6 +348,7 @@ export function QuantLabPanel({
       {scope === 'echo' && <GlobalEchoPanel onSelectStock={onSelectStock} />}
       {scope === 'sde' && <SdeLabPanel onSelectStock={onSelectStock} />}
       {scope === 'vol3d' && <VolumePulsePanel onSelectStock={onSelectStock} />}
+      {scope === 'neural' && <NeuralPatternPanel onSelectStock={onSelectStock} />}
 
       {/* ===================================================================== */}
       {/* VIEW A: FULL NIFTY 100 MARKET QUANT LAB (100 STOCKS)                  */}

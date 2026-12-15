@@ -30,6 +30,7 @@ const STRAT_COLORS: Record<string, string> = {
   sde: '#c084fc',
   rl_bandit: '#facc15',
   vol_pulse_3d: '#f43f5e',
+  neural_cnn: '#e879f9',
   benchmark: '#94a3b8',
 }
 

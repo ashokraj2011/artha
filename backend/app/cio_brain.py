@@ -117,7 +117,7 @@ def compute_rl_chair_weights() -> dict[str, Any]:
         w_map = {a["arm"]: float(a.get("weight", 0.125)) for a in arms}
         if w_map:
             uniform = 1.0 / max(len(w_map), 1)
-            mom_avg = sum(w_map.get(k, uniform) for k in ("omni_ml", "fluid", "leadlag", "omni_global", "vol_pulse_3d")) / 5.0
+            mom_avg = sum(w_map.get(k, uniform) for k in ("omni_ml", "fluid", "leadlag", "omni_global", "vol_pulse_3d", "neural_cnn")) / 6.0
             qual_w = w_map.get("cfa_quality", uniform)
             def_avg = sum(w_map.get(k, uniform) for k in ("sde", "consensus", "committee")) / 3.0
 
