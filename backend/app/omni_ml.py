@@ -168,6 +168,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
     from .model_feedback import get_active_multipliers, realtime_session_date
 
     adaptive_mult = get_active_multipliers()
+    _echo_gap = {r["symbol"]: r.get("predicted_gap_pct") for r in ((get_portfolio_state("global_echo_v1") or {}).get("all_stocks") or [])}
     target_pct = float(ml_cfg.get("target_pct") or 5.0)
     stop_pct = float(ml_cfg.get("stop_pct") or 4.0)
 
@@ -775,6 +776,7 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
                     "d_buzz": round(d_buzz, 3),
                     "rsi14": round(rsi14, 1),
                     "rr": round(rr, 2),
+                    "echo_gap_pct": _echo_gap.get(sym),
                 },
             }
         )

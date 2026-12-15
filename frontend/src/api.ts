@@ -489,6 +489,22 @@ export async function fetchCommittee(refresh = false): Promise<import('./types')
   return res.json()
 }
 
+export async function updateCioPolicy(patch: Partial<import('./types').CioPolicy>): Promise<import('./types').CommitteeData> {
+  const res = await fetch(`${API_BASE}/committee/policy`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  if (!res.ok) throw new Error('Failed to update CIO policy')
+  return res.json()
+}
+
+export async function runEvolutionCheck(forceLayer1 = false): Promise<import('./types').EvolutionReport> {
+  const res = await fetch(`${API_BASE}/evolution/run?force_layer1=${forceLayer1}`, { method: 'POST' })
+  if (!res.ok) throw new Error('Failed to run self-evolution check')
+  return res.json()
+}
+
 export async function fetchCoachReport(refresh = false): Promise<import('./types').CoachReport> {
   const res = await fetch(`${API_BASE}/coach${refresh ? '?refresh=true' : ''}`)
   if (!res.ok) throw new Error('Failed to compute Behaviour Coach report')
@@ -546,5 +562,11 @@ export async function setGoalCheck(week: string, habit: 'alerts' | 'review', don
     body: JSON.stringify({ week, habit, done }),
   })
   if (!res.ok) throw new Error('Failed to update checklist')
+  return res.json()
+}
+
+export async function fetchSdeLab(refresh = false): Promise<import('./types').SdeLabData> {
+  const res = await fetch(`${API_BASE}/quant/sde${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to fit price equations')
   return res.json()
 }

@@ -85,6 +85,11 @@ def paper_run_cycle() -> dict:
     return paper_scheduler.trigger_async(trigger="manual")
 
 
+@app.post("/api/paper/preopen")
+def paper_run_preopen() -> dict:
+    return paper_scheduler.maybe_run_preopen(force=True)
+
+
 @app.get("/api/paper/status")
 def paper_status() -> dict:
     return {**paper_scheduler.status, "next_run": paper_scheduler.next_run_hint()}
@@ -143,6 +148,53 @@ def committee_ai_memo(symbol: str, force: bool = Query(default=False)) -> dict:
         raise HTTPException(status_code=404, detail=str(exc))
     except LlmUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+
+
+class CioPolicyRequest(BaseModel):
+    mode: Optional[str] = None
+    excluded_sectors: Optional[list[str]] = None
+    target_holdings_count: Optional[int] = None
+    max_single_stock_pct: Optional[float] = None
+    max_actions_per_day: Optional[int] = None
+
+
+@app.get("/api/committee/policy")
+def get_committee_policy() -> dict:
+    from .cio_brain import get_cio_policy
+
+    return get_cio_policy()
+
+
+@app.post("/api/committee/policy")
+def update_committee_policy(req: CioPolicyRequest) -> dict:
+    from .cio_brain import save_cio_policy
+    from .committee import attach_ai_memos, run_committee_review
+
+    try:
+        save_cio_policy(req.model_dump(exclude_none=True))
+        return attach_ai_memos(run_committee_review(force_refresh=True, record_votes=False))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"CIO Policy update error: {exc}")
+
+
+@app.get("/api/evolution")
+def evolution_status() -> dict:
+    from .evolution_engine import get_evolution_report
+
+    try:
+        return get_evolution_report()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Evolution engine error: {exc}")
+
+
+@app.post("/api/evolution/run")
+def evolution_run(force_layer1: bool = Query(default=False)) -> dict:
+    from .evolution_engine import run_evolution_cycle
+
+    try:
+        return run_evolution_cycle(force_layer1=force_layer1, trigger="manual")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Evolution run error: {exc}")
 
 
 @app.get("/api/llm/status")
@@ -591,6 +643,16 @@ def quant_fluid_dynamics(refresh: bool = Query(default=False)) -> dict:
         return compute_fluid_dynamics(force_refresh=refresh)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Fluid Dynamics Lab error: {exc}")
+
+
+@app.get("/api/quant/sde")
+def quant_sde_lab(refresh: bool = Query(default=False)) -> dict:
+    try:
+        from .sde_lab import compute_sde_lab
+
+        return compute_sde_lab(force_refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Price Equations Lab error: {exc}")
 
 
 @app.get("/api/quant/lead-lag")

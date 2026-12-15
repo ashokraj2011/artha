@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Gavel, RefreshCw, ShieldAlert, Sparkles, TrendingDown, TrendingUp, Users } from 'lucide-react'
-import { fetchCommittee, generateCommitteeMemo } from '../api'
-import type { CommitteeAiMemo, CommitteeData, CommitteeReview } from '../types'
+import { AlertTriangle, Brain, Gavel, RefreshCw, ShieldAlert, SlidersHorizontal, Sparkles, TrendingDown, TrendingUp, Users } from 'lucide-react'
+import { fetchCommittee, generateCommitteeMemo, updateCioPolicy } from '../api'
+import type { CioPolicy, CommitteeAiMemo, CommitteeData, CommitteeReview } from '../types'
 
 interface CommitteePanelProps {
   onSelectStock: (symbol: string) => void
@@ -28,6 +28,14 @@ const AGENT_STYLE: Record<string, { color: string; bar: string }> = {
 function fmt(v: number | null | undefined, suffix = '%'): string {
   if (v === null || v === undefined) return '—'
   return `${v >= 0 && suffix === '%' ? '+' : ''}${v}${suffix}`
+}
+
+function fmtInr(v: number): string {
+  const abs = Math.abs(v)
+  const sign = v < 0 ? '-' : ''
+  if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(2)} Cr`
+  if (abs >= 1e5) return `${sign}₹${(abs / 1e5).toFixed(2)} L`
+  return `${sign}₹${abs.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
 }
 
 function AiMemoBlock({ memo }: { memo: CommitteeAiMemo }) {
@@ -94,6 +102,9 @@ function ReviewCard({
             <button onClick={() => onSelectStock(r.symbol)} className="text-sm font-bold text-white hover:text-amber-300">{r.symbol}</button>
             <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${VERDICT_STYLE[r.verdict] ?? ''}`}>{r.verdict}</span>
             {r.owned && <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[9px] font-bold text-indigo-300">HELD {r.position_weight_pct}%</span>}
+            {(r as CommitteeReview & { policy_excluded?: boolean }).policy_excluded && (
+              <span className="rounded border border-rose-500/35 bg-rose-950/30 px-1.5 py-0.5 text-[9px] font-bold text-rose-300">IPS EXCLUDED</span>
+            )}
           </div>
           <div className="text-[10px] text-slate-500">
             {r.sector} · ₹{r.price} · Omni {r.omni_win_prob_pct}%{r.pnl_pct !== null ? ` · Your P&L ${fmt(r.pnl_pct)}` : ''}
@@ -168,6 +179,8 @@ export function CommitteePanel({ onSelectStock }: CommitteePanelProps) {
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'new' | 'holdings' | 'scorecard'>('new')
   const [verdictFilter, setVerdictFilter] = useState<string>('ALL')
+  const [showPolicy, setShowPolicy] = useState(false)
+  const [savingPolicy, setSavingPolicy] = useState(false)
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true)
@@ -198,6 +211,19 @@ export function CommitteePanel({ onSelectStock }: CommitteePanelProps) {
     })
   }, [])
 
+  const handlePolicyPatch = useCallback(async (patch: Partial<CioPolicy>) => {
+    setSavingPolicy(true)
+    try {
+      const updated = await updateCioPolicy(patch)
+      setData(updated)
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Policy update failed')
+    } finally {
+      setSavingPolicy(false)
+    }
+  }, [])
+
   const list = useMemo(() => {
     const src = tab === 'holdings' ? data?.holdings ?? [] : data?.new_ideas ?? []
     return src.filter((r) => verdictFilter === 'ALL' || r.verdict === verdictFilter)
@@ -223,9 +249,253 @@ export function CommitteePanel({ onSelectStock }: CommitteePanelProps) {
 
   const verdictOptions = tab === 'holdings' ? ['Add More', 'Hold', 'Trim', 'Exit'] : ['Approve Buy', 'Starter Position', 'Watchlist', 'Reject']
   const sc = data.agent_scorecard
+  const cio = data.cio
 
   return (
     <div className="space-y-6">
+      {/* ARTHA CENTRAL BRAIN (CIO ACTION PLAN) */}
+      {cio && (
+        <div className="rounded-2xl border border-cyan-500/35 bg-gradient-to-br from-[#071923] via-[#0C1426] to-[#110D22] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-400/40 bg-cyan-500/15">
+                <Brain className="h-5 w-5 text-cyan-300" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-extrabold tracking-tight text-white">Artha Central Brain · Today&apos;s CIO Plan</h2>
+                  <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                    cio.stance === 'Defensive'
+                      ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                      : cio.stance.includes('Offense') || cio.stance === 'Offensive'
+                        ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                        : 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                  }`}>
+                    {cio.stance}
+                  </span>
+                  <span className="rounded-full border border-yellow-400/35 bg-yellow-500/10 px-2 py-0.5 font-mono-num text-[10px] font-semibold text-yellow-200">
+                    RL Regime: {cio.rl_chair.regime_label}
+                  </span>
+                </div>
+                <p className="mt-1 text-sm font-bold text-cyan-100">{cio.headline}</p>
+                <p className="mt-0.5 text-xs text-slate-400">{cio.stance_summary}</p>
+              </div>
+            </div>
+            <button
+              onClick={() => setShowPolicy((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              {showPolicy ? 'Hide IPS Rules' : 'My IPS Rules'}
+            </button>
+          </div>
+
+          {/* RL-Weighted Chair + Portfolio Health Strip */}
+          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/65 p-3">
+              <div className="text-[10px] uppercase text-slate-400">RL-Weighted Chair Formula</div>
+              <div className="mt-1 font-mono-num text-xs font-bold text-white">
+                Bull {Math.round(cio.rl_chair.weights.bull * 100)}% · CFA {Math.round(cio.rl_chair.weights.cfa * 100)}% · Risk {Math.round(cio.rl_chair.weights.risk * 100)}% · Bear {Math.round(cio.rl_chair.weights.bear_inv * 100)}%
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-500">{cio.rl_chair.rationale}</div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-950/65 p-3">
+              <div className="text-[10px] uppercase text-slate-400">Stock Count Goal</div>
+              <div className="mt-1 font-mono-num text-sm font-black text-white">
+                {cio.portfolio_snapshot.holdings_count} <span className="text-xs font-normal text-slate-400">→ target {cio.portfolio_snapshot.target_holdings_count}</span>
+              </div>
+              <div className="mt-0.5 text-[10px] text-cyan-300">Mode: {cio.policy.mode.toUpperCase()} · Cap {cio.policy.max_single_stock_pct}%/stock</div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-950/65 p-3">
+              <div className="text-[10px] uppercase text-slate-400">Swap Capital Freed</div>
+              <div className="mt-1 font-mono-num text-sm font-black text-emerald-300">{fmtInr(cio.portfolio_snapshot.freed_capital_inr)}</div>
+              <div className="mt-0.5 text-[10px] text-slate-500">
+                Net stock delta: {cio.portfolio_snapshot.net_stock_count_delta} · Equity {fmtInr(cio.portfolio_snapshot.equity_total_inr)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-950/65 p-3">
+              <div className="text-[10px] uppercase text-slate-400">Top RL-Trusted Engines</div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {cio.rl_chair.top_arms.map((a) => (
+                  <span key={a.arm} className="rounded border border-yellow-500/30 bg-yellow-500/10 px-1.5 py-0.5 font-mono-num text-[10px] text-yellow-200">
+                    {a.label} {a.weight_pct.toFixed(0)}%
+                  </span>
+                ))}
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-500">Excluded: {cio.policy.excluded_sectors.join(', ') || 'None'}</div>
+            </div>
+          </div>
+
+          {/* Interactive IPS Rules Editor */}
+          {showPolicy && (
+            <div className="mt-4 rounded-xl border border-cyan-500/25 bg-slate-950/80 p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-cyan-200">Personal Investment Policy (IPS) — Wired Directly Into the Central Brain</div>
+                {savingPolicy && <span className="text-[11px] text-cyan-300">Recomputing Central Brain...</span>}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-4">
+                <div>
+                  <div className="text-[10px] uppercase text-slate-400">Portfolio Mode</div>
+                  <div className="mt-1 inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5">
+                    {(['consolidate', 'balanced', 'growth'] as const).map((m) => (
+                      <button
+                        key={m}
+                        disabled={savingPolicy}
+                        onClick={() => handlePolicyPatch({ mode: m })}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize ${cio.policy.mode === m ? 'bg-cyan-500/25 text-cyan-200' : 'text-slate-400 hover:text-slate-200'}`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase text-slate-400">Target Stock Count</div>
+                  <div className="mt-1 inline-flex items-center gap-1.5">
+                    {[30, 45, 60].map((n) => (
+                      <button
+                        key={n}
+                        disabled={savingPolicy}
+                        onClick={() => handlePolicyPatch({ target_holdings_count: n })}
+                        className={`rounded-md border px-2 py-1 font-mono-num text-[11px] font-semibold ${cio.policy.target_holdings_count === n ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200' : 'border-slate-800 bg-slate-900 text-slate-400'}`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase text-slate-400">Max Single Stock</div>
+                  <div className="mt-1 inline-flex items-center gap-1.5">
+                    {[4.0, 5.0, 6.0, 8.0].map((w) => (
+                      <button
+                        key={w}
+                        disabled={savingPolicy}
+                        onClick={() => handlePolicyPatch({ max_single_stock_pct: w })}
+                        className={`rounded-md border px-2 py-1 font-mono-num text-[11px] font-semibold ${cio.policy.max_single_stock_pct === w ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200' : 'border-slate-800 bg-slate-900 text-slate-400'}`}
+                      >
+                        {w}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3">
+                <div className="text-[10px] uppercase text-slate-400">Excluded Sectors (Click to toggle — Central Brain will never recommend buys here)</div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {cio.available_sectors.map((sec) => {
+                    const active = cio.policy.excluded_sectors.includes(sec)
+                    return (
+                      <button
+                        key={sec}
+                        disabled={savingPolicy}
+                        onClick={() => {
+                          const next = active
+                            ? cio.policy.excluded_sectors.filter((s) => s !== sec)
+                            : [...cio.policy.excluded_sectors, sec]
+                          handlePolicyPatch({ excluded_sectors: next })
+                        }}
+                        className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition ${
+                          active
+                            ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700'
+                        }`}
+                      >
+                        {active ? `✕ ${sec}` : sec}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TWO-COLUMN EXECUTION PLAN: EXITS -> BUYS */}
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* Step 1: Exits / Trims */}
+            <div className="rounded-xl border border-rose-500/25 bg-slate-950/65 p-3.5">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-rose-300">Step 1 · Exit / Trim Queue ({cio.exits.length})</div>
+                <span className="font-mono-num text-[11px] text-rose-200">Frees {fmtInr(cio.portfolio_snapshot.freed_capital_inr)}</span>
+              </div>
+              <div className="mt-2.5 space-y-2">
+                {cio.exits.map((e) => (
+                  <div key={e.symbol} className="rounded-lg border border-slate-800/90 bg-slate-900/60 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => onSelectStock(e.symbol)} className="text-xs font-extrabold text-white hover:text-rose-300">{e.symbol}</button>
+                        <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-200">{e.action}</span>
+                        <span className="font-mono-num text-[10px] text-slate-400">{e.qty} sh · ₹{e.price}</span>
+                      </div>
+                      <div className="text-right font-mono-num text-xs font-bold text-rose-200">
+                        {fmtInr(e.est_value_inr)}
+                        {e.pnl_pct !== null && <span className="ml-1.5 text-[10px] text-slate-400">({fmt(e.pnl_pct)})</span>}
+                      </div>
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-400">{e.reason}</div>
+                  </div>
+                ))}
+                {cio.exits.length === 0 && (
+                  <div className="py-4 text-center text-xs text-slate-500">No urgent exits or trims today.</div>
+                )}
+              </div>
+            </div>
+
+            {/* Step 2: Deploy / Consolidate */}
+            <div className="rounded-xl border border-emerald-500/25 bg-slate-950/65 p-3.5">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">Step 2 · Deploy / Consolidate ({cio.buys.length})</div>
+                <span className="text-[11px] text-slate-400">Honors IPS + {cio.policy.max_single_stock_pct}% cap</span>
+              </div>
+              <div className="mt-2.5 space-y-2">
+                {cio.buys.map((b) => (
+                  <div key={b.symbol} className="rounded-lg border border-slate-800/90 bg-slate-900/60 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button onClick={() => onSelectStock(b.symbol)} className="text-xs font-extrabold text-white hover:text-emerald-300">{b.symbol}</button>
+                        <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                          b.action === 'Optional New Idea'
+                            ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                            : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                        }`}>
+                          {b.action}
+                        </span>
+                        <span className="font-mono-num text-[10px] text-slate-400">₹{b.price} · Comp {b.composite.toFixed(0)}</span>
+                      </div>
+                      <div className="font-mono-num text-xs font-bold text-emerald-300">{fmtInr(b.suggested_inr)}</div>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                      <span>{b.reason}</span>
+                      <span className="font-mono-num text-[10px] text-cyan-300">{b.timing_note}</span>
+                    </div>
+                    {(b.stop_loss || b.target_price) && (
+                      <div className="mt-1 font-mono-num text-[10px] text-slate-500">
+                        SL <span className="text-rose-300">₹{b.stop_loss ?? '—'}</span> · Target <span className="text-emerald-300">₹{b.target_price ?? '—'}</span>
+                        {b.owned && ` · Current weight ${b.position_weight_pct}%`}
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {cio.buys.length === 0 && (
+                  <div className="py-4 text-center text-xs text-slate-500">Sit on cash today — no setups clear regime &amp; IPS filters.</div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Active Guardrails */}
+          {cio.guardrails.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {cio.guardrails.map((g) => (
+                <span key={g} className="rounded-lg border border-slate-800 bg-slate-950/75 px-2.5 py-1 text-[11px] text-slate-300">
+                  {g}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="rounded-2xl border border-amber-500/30 bg-gradient-to-br from-[#1A1408] via-[#0E1325] to-[#090F1D] p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3">

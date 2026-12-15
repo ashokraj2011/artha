@@ -120,10 +120,10 @@ export function GlobalEchoPanel({ onSelectStock }: GlobalEchoPanelProps) {
               <Globe2 className="h-5 w-5 text-sky-300" />
             </div>
             <div>
-              <h3 className="text-base font-extrabold tracking-tight text-white">Global Overnight Echo · What Last Night Means for Today's Open</h3>
+              <h3 className="text-base font-extrabold tracking-tight text-white">Global Overnight Echo · US Night + Asia Morning → Today's NSE Open</h3>
               <p className="mt-0.5 max-w-3xl text-xs text-slate-400">
-                {data.drivers_count} global drivers (US indices, Indian ADRs, INDA, crude, metals, yields, dollar) moved after NSE closed on {data.last_nse_session}.
-                Per-stock models trained on {data.sessions_modeled} overnight sessions, tested on the newest 30%.
+                {data.drivers_count} global drivers — US indices, Indian ADRs, INDA, crude, metals, yields, the dollar, and 6 Asian markets (Japan, Korea, Taiwan, Australia, Hong Kong, Shanghai) using only hourly bars closed by 09:00 IST.
+                Forecasting the {data.target_session} open vs the {data.last_nse_session} close. Per-stock models trained on {data.sessions_modeled} sessions, tested on the newest 30%.
               </p>
             </div>
           </div>
@@ -137,16 +137,21 @@ export function GlobalEchoPanel({ onSelectStock }: GlobalEchoPanelProps) {
           </button>
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className={`mt-4 rounded-lg border px-3 py-2 text-xs font-semibold ${data.uses_asia ? 'border-emerald-500/35 bg-emerald-950/15 text-emerald-200' : 'border-amber-500/35 bg-amber-950/15 text-amber-200'}`}>
+          Model in use: {data.mode}
+          {!data.uses_asia && ' — the forecast upgrades automatically at 09:00 IST on trading days once Asian hourly bars have closed.'}
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[10px] uppercase text-slate-400">Median OOS sign hit</div>
-            <div className="mt-0.5 font-mono-num text-lg font-black text-emerald-300">{mq.median_oos_sign_hit_pct ?? '—'}%</div>
-            <div className="text-[10px] text-slate-500">on larger predicted gaps</div>
+            <div className="text-[10px] uppercase text-slate-400">US-only model (OOS)</div>
+            <div className="mt-0.5 font-mono-num text-lg font-black text-white">{mq.us_only.median_sign_hit_pct ?? '—'}%</div>
+            <div className="text-[10px] text-slate-500">sign hit · ρ {mq.us_only.median_corr ?? '—'}</div>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[10px] uppercase text-slate-400">Median OOS correlation</div>
-            <div className="mt-0.5 font-mono-num text-lg font-black text-white">{mq.median_oos_corr ?? '—'}</div>
-            <div className="text-[10px] text-slate-500">predicted vs actual gap</div>
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3">
+            <div className="text-[10px] uppercase text-emerald-300">US + Asia model (OOS)</div>
+            <div className="mt-0.5 font-mono-num text-lg font-black text-emerald-300">{mq.us_asia.median_sign_hit_pct ?? '—'}%</div>
+            <div className="text-[10px] text-slate-400">sign hit · ρ {mq.us_asia.median_corr ?? '—'}</div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
             <div className="text-[10px] uppercase text-slate-400">Reliable stocks</div>
@@ -162,14 +167,43 @@ export function GlobalEchoPanel({ onSelectStock }: GlobalEchoPanelProps) {
 
         {/* Driver scoreboard */}
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-          {data.drivers.slice(0, 12).map((d) => (
+          {[...data.drivers.filter((d) => d.group !== 'Asia (pre-open)').slice(0, 12), ...data.drivers.filter((d) => d.group === 'Asia (pre-open)')].map((d) => (
             <div key={d.driver} className={`rounded-lg border px-2.5 py-2 ${Math.abs(d.z) >= 1.5 ? 'border-amber-500/40 bg-amber-950/15' : 'border-slate-800 bg-slate-950/60'}`}>
               <div className="truncate text-[10px] text-slate-400">{d.name}</div>
               <div className={`font-mono-num text-sm font-black ${tone(d.move_pct)}`}>{pct(d.move_pct)}</div>
-              <div className="font-mono-num text-[10px] text-slate-500">z {d.z >= 0 ? '+' : ''}{d.z} · {d.links_count} links</div>
+              <div className="truncate font-mono-num text-[10px] text-slate-500">
+                {d.group === 'Asia (pre-open)' ? d.as_of : `z ${d.z >= 0 ? '+' : ''}${d.z}`} · {d.links_count} links
+              </div>
             </div>
           ))}
         </div>
+
+        {data.gap_behaviour.length > 0 && (
+          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="text-[11px] font-bold uppercase text-slate-400">How NSE stocks behave after the open (2 years, all modeled stocks)</div>
+            <table className="mt-1.5 w-full text-left text-xs">
+              <thead>
+                <tr className="text-[10px] uppercase text-slate-500">
+                  <th className="py-1 pr-2">Opening gap</th>
+                  <th className="py-1 px-2">Stock-days</th>
+                  <th className="py-1 px-2">Avg open → close</th>
+                  <th className="py-1 pl-2">Closed above open</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {data.gap_behaviour.map((g) => (
+                  <tr key={g.bucket}>
+                    <td className="py-1 pr-2 text-slate-200">{g.bucket}</td>
+                    <td className="py-1 px-2 font-mono-num text-slate-400">{g.count.toLocaleString('en-IN')}</td>
+                    <td className={`py-1 px-2 font-mono-num font-bold ${tone(g.avg_open_to_close_pct)}`}>{pct(g.avg_open_to_close_pct)}</td>
+                    <td className="py-1 pl-2 font-mono-num text-slate-300">{g.close_above_open_pct}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-1 text-[10px] text-slate-500">Big gap-downs have tended to recover during the day and gap-ups to fade slightly — so don't chase gap-ups at 09:15; quality names gapping down hard have been better entries.</p>
+          </div>
+        )}
       </div>
 
       <div className="rounded-2xl border border-slate-800 bg-[#0C1324] p-5">

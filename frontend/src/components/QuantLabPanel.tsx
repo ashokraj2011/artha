@@ -10,6 +10,7 @@ import {
   GitBranch,
   GitCompare,
   Globe2,
+  Sigma,
   Globe,
   Layers,
   RefreshCw,
@@ -25,6 +26,7 @@ import type { Nifty100QuantLabData, OptionHedgeQuote, PortfolioQuantLabData } fr
 import { FluidDynamicsPanel } from './FluidDynamicsPanel'
 import { LeadLagPanel } from './LeadLagPanel'
 import { GlobalEchoPanel } from './GlobalEchoPanel'
+import { SdeLabPanel } from './SdeLabPanel'
 
 interface QuantLabPanelProps {
   data: PortfolioQuantLabData | null
@@ -36,7 +38,7 @@ interface QuantLabPanelProps {
   onSelectStock: (symbol: string) => void
 }
 
-type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag' | 'echo'
+type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag' | 'echo' | 'sde'
 type StockQuickFilter = 'all' | 'squeeze' | 'high_psr' | 'trending' | 'mean_rev'
 type SortKey = 'quant_score' | 'capped_alloc_pct' | 'psr_pct' | 'sharpe_ann' | 'garch_vol_pct' | 'vol_drag_pct' | 'slip_5l_bps'
 
@@ -221,9 +223,20 @@ export function QuantLabPanel({
                 <Globe2 className="h-3.5 w-3.5" />
                 Overnight Echo
               </button>
+              <button
+                onClick={() => setScope('sde')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  scope === 'sde'
+                    ? 'border border-violet-400/50 bg-violet-500/20 text-violet-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Sigma className="h-3.5 w-3.5" />
+                Price Equations
+              </button>
             </div>
 
-            {scope !== 'fluid' && scope !== 'leadlag' && scope !== 'echo' && (
+            {scope !== 'fluid' && scope !== 'leadlag' && scope !== 'echo' && scope !== 'sde' && (
               <button
                 onClick={() => (scope === 'nifty100' ? onRefreshNifty100() : onRefreshPortfolio())}
                 disabled={scope === 'nifty100' ? loadingNifty100 : loading}
@@ -309,6 +322,7 @@ export function QuantLabPanel({
       {/* ===================================================================== */}
       {scope === 'leadlag' && <LeadLagPanel onSelectStock={onSelectStock} />}
       {scope === 'echo' && <GlobalEchoPanel onSelectStock={onSelectStock} />}
+      {scope === 'sde' && <SdeLabPanel onSelectStock={onSelectStock} />}
 
       {/* ===================================================================== */}
       {/* VIEW A: FULL NIFTY 100 MARKET QUANT LAB (100 STOCKS)                  */}

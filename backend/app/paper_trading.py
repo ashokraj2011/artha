@@ -87,12 +87,39 @@ STRATEGY_DEFS: list[dict[str, str]] = [
         "name": "Investment Committee",
         "description": "Chair-approved buys after Bull, Bear, CFA and Risk agents debate; ranked by composite score.",
     },
+    {
+        "id": "omni_global",
+        "name": "Omni-ML + Global Timing",
+        "description": "Same picks as Omni-ML, but entry uses the 09:00 US + Asia pre-open forecast: predicted gap-ups get a limit near the prior close (no chasing). A/B test of global data.",
+    },
+    {
+        "id": "sde",
+        "name": "Price Equations (SDE)",
+        "description": "Highest expected value from 4,000 simulated paths of each stock's fitted SDE (trend, pull-back, GARCH volatility, jumps); skips jump-risk names.",
+    },
+    {
+        "id": "rl_bandit",
+        "name": "RL Contextual Bandit",
+        "description": "Discounted LinUCB reinforcement-learning meta-allocator: reads today's market regime (HMM, VIX, NIFTY trend, Fluid breadth, global cue) and allocates across all 8 bots by learned regime alpha + UCB exploration.",
+    },
 ]
 STRATEGY_IDS = [d["id"] for d in STRATEGY_DEFS]
 
 
 def _now_ist() -> datetime:
     return datetime.now(IST)
+
+
+def _latest_completed_nse_date(now: Optional[datetime] = None) -> str:
+    """Most recent weekday whose NSE close (15:45 IST) has already passed."""
+    now = now or _now_ist()
+    d = now.date()
+    minutes = now.hour * 60 + now.minute
+    if now.weekday() >= 5 or minutes < 15 * 60 + 45:
+        d -= timedelta(days=1)
+        while d.weekday() >= 5:
+            d -= timedelta(days=1)
+    return d.isoformat()
 
 
 def _signal_session_date() -> str:
@@ -207,17 +234,34 @@ def _fill_pending(strat: dict[str, Any], d: str, bars: dict[str, Any]) -> None:
                 keep.append(o)
             continue
         open_p = bar[0]
+        low_p = bar[2]
         held = {p["symbol"] for p in strat["positions"]}
+        limit = o.get("limit_price")
         if (
             open_p <= o["stop_loss"]
-            or open_p >= o["target"]
+            or (open_p >= o["target"] and not limit)
             or len(strat["positions"]) >= MAX_POSITIONS
             or o["symbol"] in held
         ):
             strat["cancelled_count"] = int(strat.get("cancelled_count", 0)) + 1
             continue
+        if limit:
+            if open_p <= limit:
+                fill_px = open_p
+            elif low_p <= limit:
+                fill_px = float(limit)
+            else:
+                o["wait_days"] = int(o.get("wait_days", 0)) + 1
+                if o["wait_days"] >= 3:
+                    strat["cancelled_count"] = int(strat.get("cancelled_count", 0)) + 1
+                    strat["limit_unfilled_count"] = int(strat.get("limit_unfilled_count", 0)) + 1
+                else:
+                    keep.append(o)
+                continue
+        else:
+            fill_px = open_p
         alloc = min(START_CAPITAL * POSITION_SIZE_PCT, strat["cash"])
-        cost_ps = open_p * (1.0 + COST_PER_SIDE)
+        cost_ps = fill_px * (1.0 + COST_PER_SIDE)
         qty = int(alloc // cost_ps)
         if qty < 1:
             strat["cancelled_count"] = int(strat.get("cancelled_count", 0)) + 1
@@ -229,16 +273,16 @@ def _fill_pending(strat: dict[str, Any], d: str, bars: dict[str, Any]) -> None:
             "sector": o.get("sector", ""),
             "signal_date": o["signal_date"],
             "entry_date": d,
-            "entry_price": round(open_p, 2),
+            "entry_price": round(fill_px, 2),
             "cost_per_share": round(cost_ps, 4),
             "qty": qty,
             "stop_loss": o["stop_loss"],
             "target": o["target"],
             "max_hold": int(o.get("max_hold", DEFAULT_MAX_HOLD)),
             "days_held": 0,
-            "last_price": round(open_p, 2),
+            "last_price": round(fill_px, 2),
             "score": o.get("score"),
-            "note": o.get("note", ""),
+            "note": o.get("note", "") + (f" · {o['timing_note']}" if o.get("timing_note") else ""),
         })
     strat["pending"] = keep
 
@@ -349,12 +393,14 @@ def _candidate(sym: str, price: float, score: float, sl: Any, tgt: Any, note: st
     }
 
 
-def _build_candidates() -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
+def _build_candidates(signal_date: Optional[str] = None) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     from .fluid_dynamics import compute_fluid_dynamics
     from .lead_lag import compute_lead_lag_radar
     from .omni_ml import compute_omni_ml_predictions
+    from .rl_bandit import build_bandit_candidates
 
     meta: dict[str, Any] = {}
+    echo_data: Optional[dict[str, Any]] = None
     omni = compute_omni_ml_predictions(force_refresh=True)
     omni_items = omni.get("items") or []
     omni_map = {x["symbol"]: x for x in omni_items}
@@ -373,7 +419,7 @@ def _build_candidates() -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]
     try:
         from .global_echo import compute_global_echo
 
-        compute_global_echo(force_refresh=True)
+        echo_data = compute_global_echo(force_refresh=True)
     except Exception as exc:
         logger.warning("Paper trading: global echo refresh failed: %s", exc)
 
@@ -437,6 +483,25 @@ def _build_candidates() -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]
 
     for sid in ("omni_ml", "fluid", "leadlag", "cfa_quality"):
         cands[sid].sort(key=lambda c: c["score"], reverse=True)
+    # A/B twin of Omni-ML: identical picks, entry timing decided at 09:00 from US + Asia pre-open
+    cands["omni_global"] = [dict(c) for c in cands["omni_ml"]]
+
+    # Price Equations (SDE) bot
+    try:
+        from .sde_lab import compute_sde_lab
+
+        sde = compute_sde_lab(force_refresh=True)
+        for s in sde.get("stocks") or []:
+            if s["ev_std_pct"] >= 0.3 and not s.get("jump_risk"):
+                px = float(s["price"])
+                cands["sde"].append(_candidate(
+                    s["symbol"], px, s["ev_std_pct"], px * 0.96, px * 1.05,
+                    f"SDE EV {s['ev_std_pct']:+.2f}% · P(+5% before -4%) {s['p_up_std_pct']}% · vol {s['vol_now_pct']}%",
+                    s.get("sector", ""),
+                ))
+        cands["sde"].sort(key=lambda c: c["score"], reverse=True)
+    except Exception as exc:
+        logger.warning("Paper trading: SDE lab failed: %s", exc)
 
     # 5. Consensus (picked by >= 2 strategies within their top 15)
     votes: dict[str, list[str]] = {}
@@ -472,6 +537,15 @@ def _build_candidates() -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]
     except Exception as exc:
         logger.warning("Paper trading: committee review failed: %s", exc)
 
+    # 9. RL Contextual Bandit Meta-Allocator (LinUCB over all 8 base arms)
+    try:
+        s_date = signal_date or _signal_session_date()
+        rl_cands, rl_meta = build_bandit_candidates(cands, s_date, fluid_data=fluid, global_echo_data=echo_data)
+        cands["rl_bandit"] = rl_cands
+        meta["rl_bandit"] = {"context": rl_meta.get("context", {}).get("label"), "top_arms": rl_meta.get("top_arms")}
+    except Exception as exc:
+        logger.warning("Paper trading: RL contextual bandit failed: %s", exc)
+
     meta["counts"] = {sid: len(v) for sid, v in cands.items()}
     return cands, meta
 
@@ -488,7 +562,13 @@ def _queue_orders(state: dict[str, Any], cands: dict[str, list[dict[str, Any]]],
                 break
             if c["symbol"] in busy:
                 continue
-            strat["pending"].append({**c, "id": f"ord-{uuid.uuid4().hex[:8]}", "signal_date": signal_date, "wait_days": 0})
+            strat["pending"].append({
+                **c,
+                "id": f"ord-{uuid.uuid4().hex[:8]}",
+                "signal_date": signal_date,
+                "wait_days": 0,
+                **({"entry_rule": "global_timing", "timing_applied": False} if sid == "omni_global" else {}),
+            })
             busy.add(c["symbol"])
             n_new += 1
         queued[sid] = n_new
@@ -518,6 +598,43 @@ def _queue_orders(state: dict[str, Any], cands: dict[str, list[dict[str, Any]]],
 # Cycle orchestration + scheduler
 # ---------------------------------------------------------------------------
 
+GAP_CHASE_THRESHOLD_PCT = 0.8
+GAP_LIMIT_BUFFER = 0.002
+
+
+def _apply_global_timing(state: dict[str, Any], echo: dict[str, Any], today: str) -> dict[str, Any]:
+    """Decide entry style for the Global Timing bot BEFORE the open (stored, so no look-ahead).
+    Evidence (2y, ~80k stock-days): gap-ups of 0.7-2% faded on average (-0.16% open->close, 44% closed
+    above open) while big gap-downs recovered (+1.18%, 66%). So: predicted gap-up >= 0.8% on a stock
+    where the model is reliable -> limit near the prior close instead of buying the open."""
+    strat = state["strategies"].get("omni_global")
+    if not strat:
+        return {"orders": 0}
+    rows = {r["symbol"]: r for r in echo.get("all_stocks") or []}
+    limited = market = 0
+    for o in strat["pending"]:
+        if o.get("entry_rule") != "global_timing" or o.get("timing_applied") or o["signal_date"] >= today:
+            continue
+        r = rows.get(o["symbol"])
+        pred = float(r["predicted_gap_pct"]) if r else None
+        reliable = bool(r and (r.get("oos_sign_hit_pct") or 0) >= 58.0)
+        o["predicted_gap_pct"] = pred
+        o["timing_mode"] = echo.get("mode")
+        if pred is not None and reliable and pred >= GAP_CHASE_THRESHOLD_PCT:
+            o["limit_price"] = round(o["ref_price"] * (1.0 + GAP_LIMIT_BUFFER), 2)
+            o["timing_note"] = f"pre-open forecast {pred:+.1f}% gap → limit ₹{o['limit_price']} (no chase)"
+            limited += 1
+        else:
+            o["timing_note"] = f"pre-open forecast {pred:+.1f}% → buy at open" if pred is not None else "no forecast → buy at open"
+            market += 1
+        o["timing_applied"] = True
+    return {"orders": limited + market, "limit_orders": limited, "market_orders": market}
+
+
+# ---------------------------------------------------------------------------
+# Scheduler
+# ---------------------------------------------------------------------------
+
 class PaperTradingScheduler:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -544,18 +661,59 @@ class PaperTradingScheduler:
         time.sleep(25)
         while True:
             try:
+                if self.status.get("auto_enabled", True):
+                    self.maybe_run_preopen()
                 if self.status.get("auto_enabled", True) and self.should_run():
                     self.run_cycle(trigger="auto")
             except Exception as exc:
                 logger.exception("Paper trading scheduler error: %s", exc)
             time.sleep(300)
 
+    # -- 09:00 IST pre-open: US + Asia forecast, alerts and global-timed entries ----------
+    def maybe_run_preopen(self, force: bool = False) -> dict[str, Any]:
+        now = _now_ist()
+        minutes = now.hour * 60 + now.minute
+        st = _load_state()
+        if not force:
+            if now.weekday() >= 5 or not (8 * 60 + 50 <= minutes < 9 * 60 + 14):
+                return {"skipped": "outside 08:50-09:14 IST weekday window"}
+            if st and st.get("preopen_date") == now.date().isoformat():
+                return {"skipped": "already ran today"}
+        if not self._lock.acquire(blocking=False):
+            return {"skipped": "cycle running"}
+        try:
+            from .global_echo import compute_global_echo
+
+            echo = compute_global_echo(force_refresh=True)
+            st = _load_state()
+            if st is None:
+                return {"skipped": "arena not initialised"}
+            applied = _apply_global_timing(st, echo, now.date().isoformat())
+            st["preopen_date"] = now.date().isoformat()
+            entry = {
+                "trigger": "preopen",
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "echo_mode": echo.get("mode"),
+                "asia_markets_in": echo.get("asia_markets_in"),
+                "global_timing": applied,
+            }
+            st["cycle_log"] = ([entry] + list(st.get("cycle_log") or []))[:40]
+            save_portfolio_state(STATE_KEY, st)
+            self.status["last_preopen"] = entry
+            return entry
+        except Exception as exc:
+            logger.exception("Pre-open run failed: %s", exc)
+            return {"error": str(exc)}
+        finally:
+            self._lock.release()
+
     def should_run(self) -> bool:
         st = _load_state()
         now = _now_ist()
         if st is None:
             return True
-        if st.get("last_cycle_ist_date") == now.date().isoformat():
+        target = _latest_completed_nse_date(now)
+        if (st.get("last_cycle_ist_date") or "") >= target:
             return False
         if now.weekday() >= 5:
             return True
@@ -565,12 +723,16 @@ class PaperTradingScheduler:
     def next_run_hint(self) -> str:
         now = _now_ist()
         st = _load_state()
-        if st and st.get("last_cycle_ist_date") == now.date().isoformat():
+        minutes = now.hour * 60 + now.minute
+        target = _latest_completed_nse_date(now)
+        if st and (st.get("last_cycle_ist_date") or "") >= target:
+            if now.weekday() < 5 and minutes < 15 * 60 + 45:
+                return f"Today {now.strftime('%d %b')} 15:45 IST"
             nxt = now + timedelta(days=1)
             while nxt.weekday() >= 5:
                 nxt += timedelta(days=1)
             return f"{nxt.strftime('%a %d %b')} 15:45 IST"
-        if now.weekday() < 5 and (9 * 60) <= now.hour * 60 + now.minute < (15 * 60 + 45):
+        if now.weekday() < 5 and (9 * 60) <= minutes < (15 * 60 + 45):
             return f"Today {now.strftime('%d %b')} 15:45 IST"
         return "Within 5 minutes"
 
@@ -628,11 +790,19 @@ class PaperTradingScheduler:
                 processed = _process_new_bars(state, bars, calendar)
             result["sessions_processed"] = processed
 
+            # 2b. RL Bandit reward update from newly completed bars (before picking next session's orders)
+            try:
+                from .rl_bandit import update_bandit_from_paper_state
+
+                result["rl_bandit_update"] = update_bandit_from_paper_state(state)
+            except Exception as exc:
+                logger.warning("Paper trading: RL bandit update failed: %s", exc)
+
             # 3. New signals once per real-time session (never fillable at a past open)
             self._stage("signals")
             sig_date = _signal_session_date()
             if latest and (state["last_signal_date"] is None or sig_date > state["last_signal_date"]):
-                cands, meta = _build_candidates()
+                cands, meta = _build_candidates(signal_date=sig_date)
                 result["orders_queued"] = _queue_orders(state, cands, sig_date)
                 result["candidate_counts"] = meta.get("counts")
                 result["signal_date"] = sig_date
@@ -655,13 +825,20 @@ class PaperTradingScheduler:
                 from .goal_tracker import update_goal_tracker
 
                 result["goal_tracker"] = update_goal_tracker()
+                from .evolution_engine import run_evolution_cycle
+
+                evo_rep = run_evolution_cycle(paper_state=state, force_layer1=False, trigger="daily")
+                result["evolution"] = {
+                    "generation": evo_rep.get("generation"),
+                    "loops_active": evo_rep.get("loops_active"),
+                }
             except Exception as exc:
                 logger.warning("Model feedback step failed: %s", exc)
                 result["feedback_error"] = str(exc)
 
             now_utc = datetime.now(timezone.utc).isoformat()
             state["last_cycle_at"] = now_utc
-            state["last_cycle_ist_date"] = _now_ist().date().isoformat()
+            state["last_cycle_ist_date"] = _latest_completed_nse_date(_now_ist())
             result["elapsed_seconds"] = round(time.time() - t0, 1)
             result["finished_at"] = now_utc
             result["market_date"] = latest
@@ -683,6 +860,9 @@ class PaperTradingScheduler:
     def reset(self) -> dict[str, Any]:
         with self._lock:
             save_portfolio_state(STATE_KEY, _new_state())
+            from .rl_bandit import BANDIT_STATE_KEY, _new_bandit_state
+
+            save_portfolio_state(BANDIT_STATE_KEY, _new_bandit_state())
         return {"reset": True}
 
 
@@ -798,7 +978,7 @@ def get_paper_dashboard() -> dict[str, Any]:
             pending.append({
                 "strategy": d["id"],
                 "strategy_name": d["name"],
-                **{k: o.get(k) for k in ("symbol", "signal_date", "ref_price", "stop_loss", "target", "score", "note", "max_hold")},
+                **{k: o.get(k) for k in ("symbol", "signal_date", "ref_price", "stop_loss", "target", "score", "note", "max_hold", "limit_price", "timing_note")},
             })
         for t in s["closed"]:
             closed_recent.append({"strategy": d["id"], "strategy_name": d["name"], **t})
@@ -835,4 +1015,26 @@ def get_paper_dashboard() -> dict[str, Any]:
         "closed_recent": closed_recent[:60],
         "cycle_log": (state.get("cycle_log") or [])[:12],
         "feedback": get_model_feedback_report(),
+        "rl_bandit": _safe_bandit_report(state),
+        "evolution": _safe_evolution_report(),
     }
+
+
+def _safe_bandit_report(state: dict[str, Any]) -> Optional[dict[str, Any]]:
+    try:
+        from .rl_bandit import get_rl_bandit_report
+
+        return get_rl_bandit_report(state)
+    except Exception as exc:
+        logger.warning("RL bandit report failed: %s", exc)
+        return None
+
+
+def _safe_evolution_report() -> Optional[dict[str, Any]]:
+    try:
+        from .evolution_engine import get_evolution_report
+
+        return get_evolution_report()
+    except Exception as exc:
+        logger.warning("Evolution report failed: %s", exc)
+        return None

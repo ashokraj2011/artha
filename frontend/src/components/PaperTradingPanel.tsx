@@ -12,7 +12,7 @@ import {
   RefreshCw,
   Target,
 } from 'lucide-react'
-import { fetchPaperDashboard, runPaperCycle, setPaperAuto } from '../api'
+import { fetchPaperDashboard, runEvolutionCheck, runPaperCycle, setPaperAuto } from '../api'
 import type { PaperDashboardData, PaperEquityPoint, PaperStrategyStats } from '../types'
 
 interface PaperTradingPanelProps {
@@ -26,6 +26,9 @@ const STRAT_COLORS: Record<string, string> = {
   cfa_quality: '#fbbf24',
   consensus: '#f472b6',
   committee: '#fb923c',
+  omni_global: '#2dd4bf',
+  sde: '#c084fc',
+  rl_bandit: '#facc15',
   benchmark: '#94a3b8',
 }
 
@@ -109,6 +112,7 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
   const [error, setError] = useState<string | null>(null)
   const [stratFilter, setStratFilter] = useState<string>('ALL')
   const [tradeTab, setTradeTab] = useState<'positions' | 'pending' | 'closed'>('positions')
+  const [evolving, setEvolving] = useState(false)
   const pollRef = useRef<number | null>(null)
 
   const load = useCallback(async () => {
@@ -153,8 +157,22 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
     await load()
   }
 
+  const handleEvolveNow = async () => {
+    setEvolving(true)
+    try {
+      await runEvolutionCheck(false)
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Evolution check failed')
+    } finally {
+      setEvolving(false)
+    }
+  }
+
   const strategies = data?.strategies ?? []
   const fb = data?.feedback
+  const rl = data?.rl_bandit
+  const evo = data?.evolution
   const sched = data?.scheduler
 
   const series = useMemo(() => {
@@ -205,7 +223,7 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-extrabold tracking-tight text-white">Paper Trading Arena · Model vs Model</h2>
                 <span className="rounded-full border border-lime-400/40 bg-lime-500/15 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-lime-200">
-                  6 Bots × ₹10 L Virtual · Self-Learning
+                  {strategies.length || 9} Bots × ₹10 L Virtual · RL + Self-Learning
                 </span>
               </div>
               <p className="mt-0.5 max-w-3xl text-xs text-slate-400">
@@ -290,7 +308,7 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
         <h3 className="flex items-center gap-2 text-sm font-extrabold text-white">
           <Bot className="h-4 w-4 text-lime-400" /> Strategy Leaderboard
         </h3>
-        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
           {[...strategies]
             .sort((a, b) => b.total_return_pct - a.total_return_pct)
             .map((s: PaperStrategyStats) => (
@@ -504,7 +522,11 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
                     <td className="py-2 px-2 font-mono-num text-white">₹{o.ref_price}</td>
                     <td className="py-2 px-2 font-mono-num"><span className="text-rose-300">₹{o.stop_loss}</span> / <span className="text-emerald-300">₹{o.target}</span></td>
                     <td className="py-2 px-2 font-mono-num text-slate-300">{o.max_hold}d</td>
-                    <td className="py-2 pl-2 text-[11px] text-slate-400">{o.note}</td>
+                    <td className="py-2 pl-2 text-[11px] text-slate-400">
+                      {o.note}
+                      {o.timing_note && <div className="text-teal-300">{o.timing_note}</div>}
+                      {o.limit_price ? <div className="text-teal-300">Limit ₹{o.limit_price}</div> : null}
+                    </td>
                   </tr>
                 ))}
                 {pending.length === 0 && (
@@ -545,6 +567,251 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
           )}
         </div>
       </div>
+
+      {/* FULL-STACK SELF-EVOLUTION ENGINE (6 CLOSED LOOPS) */}
+      {evo && (
+        <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#071A14] via-[#0C1324] to-[#0B0F1E] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="flex items-center gap-2 text-sm font-extrabold text-white">
+                  <Brain className="h-4 w-4 text-emerald-300" /> Full-Stack Self-Evolution Engine · Gen {evo.generation}
+                </h3>
+                <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-emerald-200">
+                  {evo.loops_active}/{evo.loops_total} Closed Loops Armed
+                </span>
+              </div>
+              <p className="mt-0.5 max-w-3xl text-xs text-slate-400">
+                Every layer of Artha now evolves automatically after 15:45 IST with strict Champion-vs-Challenger out-of-sample (OOS) adoption gates —
+                no new weights ever go live unless they beat the current Champion on unseen newest sessions.
+              </p>
+            </div>
+            <button
+              onClick={handleEvolveNow}
+              disabled={evolving}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${evolving ? 'animate-spin' : ''}`} />
+              {evolving ? 'Checking OOS...' : 'Run Evolution Check'}
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {/* Loop 1: Committee Chair */}
+            {evo.loops.committee_chair && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-amber-200">1. Committee Chair Weights</span>
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono-num text-[10px] text-slate-300">
+                    {evo.loops.committee_chair.adopted ? `v${evo.loops.committee_chair.version} active` : evo.loops.committee_chair.status}
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono-num text-xs text-white">
+                  {evo.loops.committee_chair.n_votes}/{evo.loops.committee_chair.min_votes_required} graded votes · {evo.loops.committee_chair.n_days}/{evo.loops.committee_chair.min_days_required}d
+                </div>
+                <p className="mt-1 text-[10px] text-slate-400">{evo.loops.committee_chair.reason}</p>
+              </div>
+            )}
+
+            {/* Loop 2: Omni-ML Meta-Stacker */}
+            {evo.loops.omni_meta && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-violet-200">2. Omni-ML Layer-2 Weights</span>
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono-num text-[10px] text-slate-300">
+                    {evo.loops.omni_meta.adopted ? `v${evo.loops.omni_meta.version} active` : evo.loops.omni_meta.status}
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono-num text-xs text-white">
+                  {evo.loops.omni_meta.final_labels}/{evo.loops.omni_meta.min_labels_required} 20D labels · {evo.loops.omni_meta.snapshot_days}/{evo.loops.omni_meta.min_dates_required}d
+                </div>
+                <p className="mt-1 text-[10px] text-slate-400">{evo.loops.omni_meta.reason}</p>
+              </div>
+            )}
+
+            {/* Loop 3: RL Contextual Bandit */}
+            {evo.loops.rl_bandit && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-yellow-200">3. RL Contextual Bandit (LinUCB)</span>
+                  <span className="rounded bg-yellow-500/15 px-1.5 py-0.5 font-mono-num text-[10px] text-yellow-200">Live Online</span>
+                </div>
+                <div className="mt-1.5 font-mono-num text-xs text-white">
+                  {evo.loops.rl_bandit.total_arm_updates} arm updates · top: {evo.loops.rl_bandit.top_arm} ({evo.loops.rl_bandit.top_arm_weight_pct}%)
+                </div>
+                <p className="mt-1 text-[10px] text-slate-400">Updates every close in {evo.loops.rl_bandit.regime} regime (γ=0.985).</p>
+              </div>
+            )}
+
+            {/* Loop 4: Layer-1 Swing ML */}
+            {evo.loops.layer1_swing_ml && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-emerald-200">4. Layer-1 Swing Ensemble (50 feat)</span>
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono-num text-[10px] text-slate-300">
+                    Weekly Auto-Retrain
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono-num text-xs text-white">
+                  OOS AUC: {evo.loops.layer1_swing_ml.oos_auc ?? '—'} · age {evo.loops.layer1_swing_ml.age_days}d / {evo.loops.layer1_swing_ml.retrain_cadence_days}d
+                </div>
+                <p className="mt-1 text-[10px] text-slate-400">{evo.loops.layer1_swing_ml.detail}</p>
+              </div>
+            )}
+
+            {/* Loop 5: Parametric Rolling */}
+            {evo.loops.parametric_rolling && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-cyan-200">5. Global Echo Ridge + SDE Lab</span>
+                  <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono-num text-[10px] text-cyan-200">Daily Rolling</span>
+                </div>
+                <div className="mt-1.5 font-mono-num text-xs text-white">
+                  {evo.loops.parametric_rolling.sde_stocks_fitted} SDE equations · {evo.loops.parametric_rolling.global_echo_mode}
+                </div>
+                <p className="mt-1 text-[10px] text-slate-400">Refits US+Asia Ridge at 09:00 IST &amp; GARCH+Jump SDEs daily.</p>
+              </div>
+            )}
+
+            {/* Loop 6: Exit Geometry */}
+            {evo.loops.exit_geometry && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-pink-200">6. Stop / Target / Hold Telemetry</span>
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono-num text-[10px] text-slate-300">
+                    {evo.loops.exit_geometry.closed_trades}/{evo.loops.exit_geometry.min_required} trades
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono-num text-xs text-white">Status: {evo.loops.exit_geometry.status}</div>
+                <p className="mt-1 text-[10px] text-slate-400">{evo.loops.exit_geometry.suggestion}</p>
+              </div>
+            )}
+          </div>
+
+          {evo.changelog.length > 0 && (
+            <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-[11px]">
+              <div className="font-bold uppercase tracking-wider text-[10px] text-slate-400">Evolution Changelog</div>
+              <div className="mt-1 space-y-1">
+                {evo.changelog.slice(0, 5).map((ev, i) => (
+                  <div key={`${ev.at}-${i}`} className="flex flex-wrap items-center gap-2 text-slate-300">
+                    <span className="font-mono-num text-[10px] text-slate-500">{ev.at.slice(0, 10)}</span>
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200">{ev.loop}</span>
+                    <span>{ev.detail}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* RL CONTEXTUAL BANDIT META-ALLOCATOR */}
+      {rl && (
+        <div className="rounded-2xl border border-yellow-500/30 bg-gradient-to-br from-[#17160A] via-[#0C1324] to-[#0A1020] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-extrabold text-white">
+                <Bot className="h-4 w-4 text-yellow-300" /> Bot #9 · RL Contextual Bandit Policy ({rl.algorithm})
+              </h3>
+              <p className="mt-0.5 max-w-3xl text-xs text-slate-400">
+                Reads the daily 6D market regime context (HMM bull prob, India VIX, NIFTY 20D trend, Fluid breadth, Global cue) and dynamically
+                allocates across the 8 base bots by learned regime alpha + UCB exploration bonus (γ={rl.gamma}, α={rl.alpha}). Updates every close from realized daily alpha vs NIFTYBEES.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-yellow-400/40 bg-yellow-500/15 px-2.5 py-0.5 font-mono-num text-[11px] font-bold text-yellow-200">
+                Regime: {rl.current_context.label}
+              </span>
+              <span className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300">
+                {rl.phase} · {rl.sessions_learned}d ({rl.total_arm_updates} arm updates)
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+              <div className="text-[10px] uppercase text-slate-500">HMM Bull Prob</div>
+              <div className="font-mono-num text-sm font-bold text-white">{rl.current_context.raw.hmm_bull_prob_pct}%</div>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+              <div className="text-[10px] uppercase text-slate-500">India VIX</div>
+              <div className="font-mono-num text-sm font-bold text-white">{rl.current_context.raw.india_vix}</div>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+              <div className="text-[10px] uppercase text-slate-500">NIFTY 20D Trend</div>
+              <div className={`font-mono-num text-sm font-bold ${tone(rl.current_context.raw.nifty_20d_pct)}`}>{pct(rl.current_context.raw.nifty_20d_pct)}</div>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+              <div className="text-[10px] uppercase text-slate-500">Fluid Breadth</div>
+              <div className={`font-mono-num text-sm font-bold ${tone(rl.current_context.raw.fluid_breadth)}`}>
+                {rl.current_context.raw.fluid_breadth >= 0 ? '+' : ''}{rl.current_context.raw.fluid_breadth.toFixed(2)}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+              <div className="text-[10px] uppercase text-slate-500">Global Echo Cue</div>
+              <div className={`font-mono-num text-sm font-bold ${tone(rl.current_context.raw.global_cue_pct)}`}>{pct(rl.current_context.raw.global_cue_pct)}</div>
+            </div>
+          </div>
+
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                  <th className="py-1.5 pr-2">Arm (Base Bot)</th>
+                  <th className="py-1.5 px-2">Policy Weight</th>
+                  <th className="py-1.5 px-2 text-right">Expected μ</th>
+                  <th className="py-1.5 px-2 text-right">Explore +u</th>
+                  <th className="py-1.5 px-2 text-right">UCB Score</th>
+                  <th className="py-1.5 px-2 text-right">Avg Reward</th>
+                  <th className="py-1.5 pl-2 text-right">Alpha Win</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {rl.arms.map((a) => (
+                  <tr key={a.arm}>
+                    <td className="py-1.5 pr-2">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                        <span className="h-2 w-2 rounded-full" style={{ background: STRAT_COLORS[a.arm] ?? '#94a3b8' }} />
+                        {a.label}
+                      </span>
+                    </td>
+                    <td className="py-1.5 px-2">
+                      <div className="flex items-center gap-2">
+                        <div className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-800">
+                          <div className="h-full rounded-full bg-yellow-400" style={{ width: `${Math.min(100, a.weight_pct * 3)}%` }} />
+                        </div>
+                        <span className="font-mono-num font-bold text-yellow-200">{a.weight_pct.toFixed(1)}%</span>
+                      </div>
+                    </td>
+                    <td className={`py-1.5 px-2 text-right font-mono-num ${tone(a.expected_reward)}`}>
+                      {a.expected_reward >= 0 ? '+' : ''}{a.expected_reward.toFixed(3)}
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono-num text-cyan-300">+{a.exploration_bonus.toFixed(3)}</td>
+                    <td className="py-1.5 px-2 text-right font-mono-num font-bold text-white">{a.ucb_score.toFixed(3)}</td>
+                    <td className={`py-1.5 px-2 text-right font-mono-num ${tone(a.avg_reward)}`}>
+                      {a.pulls > 0 ? `${a.avg_reward >= 0 ? '+' : ''}${a.avg_reward.toFixed(3)}` : '—'}
+                    </td>
+                    <td className="py-1.5 pl-2 text-right font-mono-num text-slate-300">
+                      {a.win_rate_pct !== null ? `${a.win_rate_pct}% (${a.pulls})` : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {rl.recent_updates.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+              <span className="font-semibold text-slate-300">Recent RL Reward Updates:</span>
+              {rl.recent_updates.slice(0, 5).map((u) => (
+                <span key={u.date} className="rounded-md border border-slate-800 bg-slate-950/70 px-2 py-0.5 font-mono-num">
+                  {u.date} · best: <span className="text-yellow-300">{u.best_arm ?? '—'}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* SELF-LEARNING FEEDBACK LOOP */}
       {fb && (

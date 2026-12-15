@@ -2084,6 +2084,8 @@ export interface PaperPendingOrder {
   score: number
   note: string
   max_hold: number
+  limit_price?: number | null
+  timing_note?: string | null
 }
 
 export interface PaperClosedTrade {
@@ -2131,6 +2133,113 @@ export interface ModelFeedbackReport {
   history: Array<Record<string, unknown>>
 }
 
+export interface RlBanditArm {
+  arm: string
+  label: string
+  pulls: number
+  wins: number
+  win_rate_pct: number | null
+  avg_reward: number
+  last_reward: number | null
+  expected_reward: number
+  exploration_bonus: number
+  ucb_score: number
+  weight: number
+  weight_pct: number
+  theta: number[]
+}
+
+export interface RlBanditReport {
+  algorithm: string
+  phase: string
+  sessions_learned: number
+  total_arm_updates: number
+  gamma: number
+  alpha: number
+  temperature: number
+  current_context: {
+    vec: number[]
+    label: string
+    raw: {
+      hmm_bull_prob_pct: number
+      india_vix: number
+      nifty_20d_pct: number
+      fluid_breadth: number
+      global_cue_pct: number
+    }
+  }
+  arms: RlBanditArm[]
+  recent_updates: Array<{
+    date: string
+    context_label: string
+    bench_ret_pct: number
+    rewards: Record<string, number>
+    best_arm: string | null
+  }>
+  updated_at: string | null
+}
+
+export interface EvolutionReport {
+  generation: number
+  loops_active: number
+  loops_total: number
+  last_run_at: string | null
+  loops: {
+    committee_chair?: {
+      status: string
+      adopted: boolean
+      version: number
+      n_votes: number
+      n_days: number
+      min_votes_required: number
+      min_days_required: number
+      weights: Record<string, number>
+      oos_champion_spread: number | null
+      oos_challenger_spread: number | null
+      reason: string
+    }
+    omni_meta?: {
+      status: string
+      adopted: boolean
+      version: number
+      final_labels: number
+      min_labels_required: number
+      snapshot_days: number
+      min_dates_required: number
+      brier_score: number | null
+      reason: string
+    }
+    rl_bandit?: {
+      status: string
+      sessions_learned: number
+      total_arm_updates: number
+      regime: string
+      top_arm: string
+      top_arm_weight_pct: number
+    }
+    layer1_swing_ml?: {
+      status: string
+      retrained: boolean
+      age_days: number
+      retrain_cadence_days: number
+      oos_auc: number | null
+      detail: string
+    }
+    parametric_rolling?: {
+      global_echo_mode: string
+      sde_stocks_fitted: number
+      status: string
+    }
+    exit_geometry?: {
+      status: string
+      closed_trades: number
+      min_required: number
+      suggestion: string
+    }
+  }
+  changelog: Array<{ at: string; loop: string; outcome: string; detail: string }>
+}
+
 export interface PaperDashboardData {
   initialized: boolean
   start_date?: string | null
@@ -2162,6 +2271,8 @@ export interface PaperDashboardData {
   closed_recent?: PaperClosedTrade[]
   cycle_log?: Array<Record<string, unknown>>
   feedback: ModelFeedbackReport
+  rl_bandit?: RlBanditReport | null
+  evolution?: EvolutionReport | null
 }
 
 export interface EchoStockRow {
@@ -2212,12 +2323,27 @@ export interface GlobalEchoData {
   updated_at: string
   elapsed_seconds: number
   last_nse_session: string
+  target_session: string
+  mode: string
+  uses_asia: boolean
+  asia_markets_in: number
+  asia_live: Array<{
+    driver: string
+    name: string
+    prev_close_date?: string
+    preopen_move_pct?: number | null
+    latest_move_pct?: number | null
+    last_bar_close_ist?: string | null
+  }>
+  gap_behaviour: Array<{ bucket: string; count: number; avg_open_to_close_pct: number; close_above_open_pct: number }>
   sessions_modeled: number
   drivers_count: number
   stocks_modeled: number
   model_quality: {
     median_oos_sign_hit_pct: number | null
     median_oos_corr: number | null
+    us_only: { median_sign_hit_pct: number | null; median_corr: number | null }
+    us_asia: { median_sign_hit_pct: number | null; median_corr: number | null }
     reliable_stocks: number
     note: string
   }
@@ -2291,12 +2417,82 @@ export interface CommitteeScoreRow {
   hit_10d: number | null
 }
 
+export interface CioPolicy {
+  mode: 'consolidate' | 'balanced' | 'growth'
+  excluded_sectors: string[]
+  target_holdings_count: number
+  max_single_stock_pct: number
+  max_actions_per_day: number
+}
+
+export interface CioExitItem {
+  symbol: string
+  sector: string
+  action: string
+  qty: number
+  price: number
+  est_value_inr: number
+  pnl_pct: number | null
+  composite: number
+  bear_score: number
+  reason: string
+}
+
+export interface CioBuyItem {
+  symbol: string
+  sector: string
+  owned: boolean
+  action: string
+  verdict: string
+  price: number
+  stop_loss: number | null
+  target_price: number | null
+  position_weight_pct: number
+  composite: number
+  bull_score: number
+  bear_score: number
+  cfa_score: number
+  timing_note: string
+  reason: string
+  suggested_inr: number
+}
+
+export interface CioBrief {
+  stance: string
+  stance_summary: string
+  headline: string
+  policy: CioPolicy
+  available_sectors: string[]
+  rl_chair: {
+    weights: { bull: number; cfa: number; risk: number; bear_inv: number }
+    regime_label: string
+    regime_raw: Record<string, number>
+    rl_phase: string
+    sessions_learned: number
+    top_arms: Array<{ arm: string; label: string; weight_pct: number }>
+    rationale: string
+  }
+  portfolio_snapshot: {
+    holdings_count: number
+    target_holdings_count: number
+    equity_total_inr: number
+    behaviour_score: number | null
+    freed_capital_inr: number
+    net_stock_count_delta: number
+  }
+  exits: CioExitItem[]
+  buys: CioBuyItem[]
+  blocked_by_policy: Array<{ symbol: string; sector: string; verdict: string; reason: string }>
+  guardrails: string[]
+}
+
 export interface CommitteeData {
   updated_at: string
   session_date: string
   ai?: LlmStatus
   reviewed: number
   counts: Record<string, number>
+  cio?: CioBrief
   new_ideas: CommitteeReview[]
   holdings: CommitteeReview[]
   agent_scorecard: {
@@ -2426,6 +2622,93 @@ export interface GoalDashboard {
     weekly_loss: { value: number; limit: number; breach: boolean }
     drawdown: { value: number; limit: number; breach: boolean }
     swing_risk: { value: number; limit: number; breach: boolean; per_trade: Array<{ symbol: string; risk_rs: number }> }
+  }
+  notes: string[]
+}
+
+export interface SdeFitCore {
+  price: number
+  n_days: number
+  drift_raw_pct: number
+  drift_used_pct: number
+  drift_se_pct: number
+  vol_pct: number
+  vol_now_pct: number
+  vol_long_run_pct: number
+  garch: { w: number; a: number; b: number; persistence: number } | null
+  jumps_per_year: number
+  jump_mean_pct: number
+  jump_abs_avg_pct: number
+  rho: number
+  rho_t: number
+  ar_significant: boolean
+  variance_ratio_10d: number
+  variance_ratio_z: number
+  regime: string
+  deviation_from_trend_pct: number
+  trend_level: number
+  best_model: string
+  aic: Record<string, number>
+}
+
+export interface SdeStockRow extends SdeFitCore {
+  symbol: string
+  name: string
+  sector: string
+  sector_index: string | null
+  owned: boolean
+  beta_market: number
+  gamma_sector: number | null
+  share_market_pct: number
+  share_sector_pct: number
+  share_own_pct: number
+  stop_loss: number
+  target: number
+  stop_pct: number
+  target_pct: number
+  p_target_first_pct: number
+  p_stop_first_pct: number
+  p_neither_pct: number
+  expected_days_to_exit: number
+  expected_value_pct: number
+  ev_std_pct: number
+  p_up_std_pct: number
+  p_dn_std_pct: number
+  exp_days_std: number
+  range: Record<string, [number, number, number]>
+  jump_risk: boolean
+}
+
+export interface SdeSectorRow extends SdeFitCore {
+  index: string
+  sector: string
+  beta_market: number
+  market_share_pct: number
+}
+
+export interface SdeLabData {
+  updated_at: string
+  elapsed_seconds: number
+  equation: string
+  odds_model: string | null
+  stocks_fitted: number
+  regime_counts: Record<string, number>
+  best_model_counts: Record<string, number>
+  nifty: Partial<SdeFitCore>
+  sectors: SdeSectorRow[]
+  stocks: SdeStockRow[]
+  validation: {
+    available: boolean
+    reason?: string
+    samples?: number
+    setup?: string
+    realized_hit_pct?: number
+    brier_base_rate?: number
+    variants?: Array<{ variant: string; brier: number; skill_vs_base_pct: number; auc: number }>
+    best_variant?: string
+    best_skill_vs_base_pct?: number
+    has_skill?: boolean
+    calibration?: Array<{ bucket: string; count: number; predicted_pct: number; realized_pct: number }>
   }
   notes: string[]
 }

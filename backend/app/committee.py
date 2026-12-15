@@ -90,6 +90,10 @@ def _bull(ctx: dict[str, Any]) -> dict[str, Any]:
     if gap is not None and gap >= 0.5:
         s += 4
         pts.append(f"Overnight global cues imply a {gap:+.1f}% open")
+    sde = ctx.get("sde") or {}
+    if (_f(sde.get("p_up_std_pct"), 0) or 0) >= 52:
+        s += 4
+        pts.append(f"Price equation: {sde['p_up_std_pct']:.0f}% odds of +5% before -4% (base ~44%)")
     rev = _f(fund.get("revenue_growth_pct"))
     eps = _f(fund.get("earnings_growth_pct"))
     if rev is not None and rev >= 20:
@@ -103,55 +107,99 @@ def _bull(ctx: dict[str, Any]) -> dict[str, Any]:
 
 
 def _bear(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Devil's advocate. Graded (not on/off) concerns so every stock gets a real score, and it always
+    names its strongest objections — even for the best ideas."""
     om, fl, fund, cfa = ctx["om"], ctx["fl"], ctx["fund"], ctx["cfa"]
-    s = 30.0
-    pts: list[str] = []
+    sde = ctx.get("sde") or {}
+    s = 20.0
+    concerns: list[tuple[float, str]] = []  # (weight, text)
+
+    def add(w: float, text: str) -> None:
+        nonlocal s
+        if w > 0:
+            s += w
+            concerns.append((w, text))
+
+    # 1. Stretched price
     rsi = _f(om.get("rsi14"), 50) or 50
-    if rsi >= 72:
-        s += 15
-        pts.append(f"Overbought: RSI {rsi:.0f}")
+    if rsi > 60:
+        add(min(15.0, (rsi - 60) * 0.75), f"RSI {rsi:.0f} — {'overbought' if rsi >= 72 else 'getting stretched'}")
+    dev = _f(sde.get("deviation_from_trend_pct"))
+    if dev is not None and dev > 6:
+        add(min(10.0, (dev - 6) * 0.8), f"{dev:.1f}% above its 50-day trend")
+
+    # 2. Trend damage
     if om.get("setup_type") == "Downtrend":
-        s += 20
-        pts.append("Chart is in a downtrend")
+        add(20.0, "Chart is in a downtrend")
     if "Weekly Bearish" in (om.get("key_signals") or []):
-        s += 10
-        pts.append("Weekly trend is bearish")
+        add(10.0, "Weekly trend is bearish")
     if fl:
         if fl.get("fluid_verdict") == "Laminar Downtrend" or fl.get("stagnation_status") == "Free-Fall Slip":
-            s += 12
-            pts.append("Fluid engine: free-fall / laminar downtrend")
+            add(12.0, "Fluid engine: free-fall / laminar downtrend")
         elif fl.get("flow_regime") == "Turbulent Chop":
-            s += 6
-            pts.append(f"Turbulent price action (Re {fl.get('reynolds')})")
-        if _f(fl.get("crash_thickening"), 1) >= 1.4:
-            s += 5
-            pts.append("Liquidity thins sharply on down days")
+            add(6.0, f"Choppy, turbulent price action (Re {fl.get('reynolds')})")
+        if (_f(fl.get("crash_thickening"), 1) or 1) >= 1.4:
+            add(5.0, "Liquidity thins sharply on down days")
+    if ctx.get("sector_outflow"):
+        add(5.0, f"Money is flowing out of {ctx['sector']}")
+
+    # 3. Valuation (relative to sector, plus absolute)
     pe = _f(fund.get("trailing_pe"))
+    med = ctx.get("sector_median_pe")
+    if pe is not None and pe > 0 and med:
+        ratio = pe / med
+        if ratio > 1.3:
+            add(min(12.0, (ratio - 1.3) * 15), f"P/E {pe:.0f} is {ratio:.1f}x the sector median ({med:.0f})")
     if pe is not None and pe >= 70:
-        s += 10
-        pts.append(f"Rich valuation: {pe:.0f}x trailing P/E")
+        add(6.0, f"Rich absolute valuation: {pe:.0f}x trailing P/E")
     mos = _f((cfa.get("valuation") or {}).get("margin_of_safety_pct"))
     if mos is not None and mos <= -100:
-        s += 8
-        pts.append(f"Trades far above intrinsic value (MoS {mos:.0f}%)")
+        add(8.0, f"Trades far above intrinsic value (MoS {mos:.0f}%)")
+    elif mos is not None and mos <= -40:
+        add(4.0, f"Above intrinsic value (MoS {mos:.0f}%)")
+
+    # 4. Business momentum
     eps = _f(fund.get("earnings_growth_pct"))
     if eps is not None and eps < 0:
-        s += 10
-        pts.append(f"Earnings shrinking {eps:.0f}% YoY")
-    prob = _f(om.get("omni_win_prob_pct"), 45) or 45
-    if prob < 45:
-        s += 10
-        pts.append(f"Weak model odds ({prob:.0f}%)")
-    gap = _f((ctx["echo"] or {}).get("predicted_gap_pct"))
-    if gap is not None and gap <= -0.8:
-        s += 6
-        pts.append(f"Overnight global cues imply a {gap:+.1f}% gap-down")
+        add(10.0, f"Earnings shrinking {eps:.0f}% YoY")
+    elif eps is not None and eps < 10:
+        add(4.0, f"Earnings growth only {eps:.0f}% YoY")
     de = _f(fund.get("debt_to_equity"))
     if de is not None and de > 150 and not cfa.get("is_financial"):
-        s += 6
-        pts.append(f"High leverage (D/E {de:.0f}%)")
+        add(6.0, f"High leverage (D/E {de:.0f}%)")
+    sm_delta = _f((om.get("waterfall") or {}).get("smart_money_delta_pct"), 0) or 0
+    if sm_delta <= -0.5:
+        add(6.0, "Institutions (FII/MF) are trimming")
+
+    # 5. Odds & risk
+    prob = _f(om.get("omni_win_prob_pct"), 45) or 45
+    if prob < 45:
+        add(10.0, f"Weak model odds ({prob:.0f}%)")
+    elif prob < 50:
+        add(4.0, f"Only middling model odds ({prob:.0f}%)")
+    if (_f(sde.get("p_dn_std_pct"), 0) or 0) >= 52:
+        add(5.0, f"Price equation: {sde['p_dn_std_pct']:.0f}% odds of -4% before +5%")
+    vol = _f(sde.get("vol_now_pct"))
+    if vol is not None and vol >= 45:
+        add(5.0, f"Very volatile right now ({vol:.0f}% annualised)")
+    gap = _f((ctx["echo"] or {}).get("predicted_gap_pct"))
+    if gap is not None and gap <= -0.8:
+        add(6.0, f"Overnight global cues imply a {gap:+.1f}% gap-down")
+
     s = _clamp(s)
-    return {"agent": "bear", "label": "Bear Analyst", "score": round(s, 1), "stance": "bearish" if s >= 60 else ("cautious" if s >= 45 else "no objection"), "points": pts[:4]}
+    concerns.sort(key=lambda c: -c[0])
+    pts = [t for _, t in concerns[:4]]
+    if not pts:
+        # Devil's advocate: name the weakest spot even when nothing is alarming
+        weakest = []
+        if pe is not None and med:
+            weakest.append(f"Valuation is the main thing to watch: P/E {pe:.0f} vs sector median {med:.0f}")
+        if vol is not None:
+            weakest.append(f"A normal 20-day swing at {vol:.0f}% volatility is about ±{vol / 100 * (20 / 252) ** 0.5 * 100:.1f}%")
+        pts = (weakest or ["No material concerns found in the data"])[:2]
+        pts.insert(0, "No red flags — devil's advocate notes:")
+    stance = "bearish" if s >= 60 else ("cautious" if s >= 40 else "low concern")
+    return {"agent": "bear", "label": "Bear Analyst", "score": round(s, 1), "stance": stance, "points": pts[:4]}
 
 
 def _cfa_agent(ctx: dict[str, Any]) -> dict[str, Any]:
@@ -223,6 +271,10 @@ def _risk(ctx: dict[str, Any]) -> dict[str, Any]:
     if rr >= 2:
         s += 6
         pts.append(f"Reward/risk {rr:.1f}x")
+    sde = ctx.get("sde") or {}
+    if sde.get("jump_risk"):
+        s -= 6
+        pts.append(f"Jump risk: ~{sde['jumps_per_year']:.1f} big moves/yr averaging {sde['jump_abs_avg_pct']:.1f}% — larger than the stop")
     s = _clamp(s)
     kelly = _f(om.get("omni_kelly_pct"), 0) or 0
     size = kelly * 0.5 if s >= 55 else kelly * 0.25
@@ -238,8 +290,21 @@ def _risk(ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _chair(ctx: dict[str, Any], bull: dict, bear: dict, cfa: dict, risk: dict) -> dict[str, Any]:
-    comp = 0.35 * bull["score"] + 0.30 * cfa["score"] + 0.20 * risk["score"] + 0.15 * (100.0 - bear["score"])
+def _chair(
+    ctx: dict[str, Any],
+    bull: dict,
+    bear: dict,
+    cfa: dict,
+    risk: dict,
+    weights: Optional[dict[str, float]] = None,
+) -> dict[str, Any]:
+    w = weights or {"bull": 0.35, "cfa": 0.30, "risk": 0.20, "bear_inv": 0.15}
+    comp = (
+        w["bull"] * bull["score"]
+        + w["cfa"] * cfa["score"]
+        + w["risk"] * risk["score"]
+        + w["bear_inv"] * (100.0 - bear["score"])
+    )
     owned = ctx["owned"]
     dissent: list[str] = []
 
@@ -308,16 +373,37 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
         if cached and (time.time() - float(cached.get("cached_ts", 0))) < COMMITTEE_TTL_SEC:
             return cached
 
+    from .cio_brain import build_cio_brief, compute_rl_chair_weights, get_cio_policy
     from .portfolio import get_portfolio_audit, get_portfolio_snapshot
 
     t0 = time.time()
+    policy = get_cio_policy()
+    rl_info = compute_rl_chair_weights()
+    chair_weights = rl_info["weights"]
+    excluded_sectors = set(policy.get("excluded_sectors") or [])
     omni = get_portfolio_state("omni_ml_latest_v1") or {}
     fluid = get_portfolio_state("fluid_dynamics_v1") or {}
     leadlag = get_portfolio_state("lead_lag_echo_v1") or {}
     echo = get_portfolio_state("global_echo_v1") or {}
+    sde_map = {x["symbol"]: x for x in ((get_portfolio_state("sde_lab_v1") or {}).get("stocks") or [])}
+
 
     omni_items = omni.get("items") or []
     omni_map = {x["symbol"]: x for x in omni_items}
+
+    # Sector median P/E across the whole Omni-ML universe, and sectors money is leaving (Fluid flux map)
+    pe_by_sector: dict[str, list[float]] = {}
+    for x in omni_items:
+        f = get_cached_fundamental(x["symbol"], ttl_seconds=86400 * 45) or {}
+        pe_v = _f(f.get("trailing_pe"))
+        if pe_v is not None and 0 < pe_v < 400:
+            pe_by_sector.setdefault(x.get("sector") or "", []).append(pe_v)
+    sector_median_pe = {k: float(np.median(v)) for k, v in pe_by_sector.items() if len(v) >= 3}
+    from .sde_lab import _sector_index_for
+    from .fluid_dynamics import SECTOR_CHAMBERS
+
+    tick_to_fluid = {t: sid for sid, t, _ in SECTOR_CHAMBERS}
+    outflow_ids = {x["id"] for x in (fluid.get("sector_flux") or []) if str(x.get("chamber_role", "")).startswith("Liquidity Source")}
     fluid_map = {x["symbol"]: x for x in (fluid.get("stocks") or [])}
     echo_map = {x["symbol"]: x for x in (echo.get("all_stocks") or [])}
     echo_edges: dict[str, list[dict[str, Any]]] = {}
@@ -350,6 +436,9 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
             "om": om,
             "fl": fluid_map.get(sym) or {},
             "echo": echo_map.get(sym),
+            "sde": sde_map.get(sym),
+            "sector_median_pe": sector_median_pe.get(om.get("sector") or ""),
+            "sector_outflow": tick_to_fluid.get(_sector_index_for(om.get("sector") or "") or "") in outflow_ids,
             "echo_edges": sorted(echo_edges.get(sym, []), key=lambda e: -float(e.get("echo_score") or 0)),
             "fund": get_cached_fundamental(sym, ttl_seconds=86400 * 45) or {},
             "cfa": get_cached_fundamental(f"CFA_V2::{sym}", ttl_seconds=86400 * 45) or {},
@@ -359,18 +448,21 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
             "position_weight": (float(pf_map[sym].get("cur_val") or 0) / eq_total * 100.0) if owned else 0.0,
         }
         bull, bear, cfa, risk = _bull(ctx), _bear(ctx), _cfa_agent(ctx), _risk(ctx)
-        chair = _chair(ctx, bull, bear, cfa, risk)
+        chair = _chair(ctx, bull, bear, cfa, risk, weights=chair_weights)
         reviews.append({
             "symbol": sym,
             "name": om.get("company_name") or sym,
             "sector": om.get("sector") or "",
             "owned": owned,
+            "policy_excluded": (om.get("sector") or "") in excluded_sectors,
             "position_weight_pct": round(ctx["position_weight"], 2),
             "pnl_pct": round(float(pf_map[sym].get("net_chg_pct") or 0), 1) if owned else None,
             "price": om.get("price"),
             "stop_loss": om.get("stop_loss"),
             "target_price": om.get("target_price"),
             "omni_win_prob_pct": om.get("omni_win_prob_pct"),
+            "next_open_forecast_pct": (echo_map.get(sym) or {}).get("predicted_gap_pct"),
+            "next_open_forecast_basis": echo.get("mode"),
             "agents": [bull, bear, cfa, risk],
             **chair,
         })
@@ -382,6 +474,7 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
         _record_votes(reviews, session)
 
     counts = {v: sum(1 for r in reviews if r["verdict"] == v) for v in NEW_VERDICTS + HOLD_VERDICTS}
+    cio_brief = build_cio_brief(reviews, pf_map, eq_total, rl_info, policy)
     result = {
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "cached_ts": time.time(),
@@ -389,6 +482,7 @@ def run_committee_review(force_refresh: bool = False, record_votes: bool = True)
         "elapsed_seconds": round(time.time() - t0, 2),
         "reviewed": len(reviews),
         "counts": counts,
+        "cio": cio_brief,
         "new_ideas": [r for r in reviews if not r["owned"]],
         "holdings": sorted([r for r in reviews if r["owned"]], key=lambda r: r["composite"]),
         "agent_scorecard": get_agent_scorecard(),
@@ -527,6 +621,9 @@ def _memo_facts(r: dict[str, Any]) -> dict[str, Any]:
         "stop_loss": r.get("stop_loss"),
         "target_price": r.get("target_price"),
         "omni_ml_win_probability_pct": r.get("omni_win_prob_pct"),
+        "next_session_open_forecast_pct": r.get("next_open_forecast_pct"),
+        "open_forecast_basis": r.get("next_open_forecast_basis"),
+        "historical_gap_behaviour": "Across NSE stocks over 2 years, gap-ups of 0.7-2% faded slightly by the close on average, while gap-downs of 2%+ recovered about +1.2% by the close.",
         "chair_verdict": r["verdict"],
         "composite_score_0_100": r["composite"],
         "suggested_size_pct_of_capital": r.get("size_pct"),
