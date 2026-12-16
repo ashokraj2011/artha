@@ -483,6 +483,7 @@ def get_atlas_overview() -> dict[str, Any]:
         "edges": edges,
         "routine": routine,
         "quick_xray_symbols": quick_syms,
+        "live_shocks": get_portfolio_state("live_shock_radar_v1"),
     }
 
 

@@ -2236,6 +2236,84 @@ export interface AtlasOverviewData {
     tabs: Array<{ label: string; tab: string }>
   }>
   quick_xray_symbols: string[]
+  live_shocks?: LiveShockRadarData | null
+}
+
+export interface LiveShockHeadline {
+  title: string
+  source: string
+  url: string
+  published_at: string
+}
+
+export interface LiveShockVeto {
+  symbol: string
+  day_chg_pct: number
+  rvol: number
+  scope: string
+  category?: string
+  action_tag?: string
+  veto_buy: boolean
+  headline_reason?: string
+  playbook?: string
+}
+
+export interface LiveShockItem {
+  found?: boolean
+  error?: string
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  cur_val_inr: number | null
+  pnl_pct: number | null
+  price: number
+  prev_close: number
+  day_chg_pct: number
+  rvol: number
+  ma50: number | null
+  ma200: number | null
+  vs_50dma_pct: number | null
+  broke_50dma: boolean
+  day_low: number
+  day_high: number
+  bar_date: string
+  sector_bench_name: string
+  sector_chg_pct: number
+  nifty_chg_pct: number
+  rel_vs_sector_pct: number
+  scope: string
+  direction: 'down' | 'up'
+  model_verdict: string | null
+  model_composite: number | null
+  model_stop_loss: number | null
+  broke_stop: boolean
+  model_conflict: boolean
+  category: string
+  severity: 'critical' | 'high' | 'medium' | 'positive'
+  veto_buy: boolean
+  action_tag: string
+  headline_reason: string
+  playbook: string
+  ai_powered?: boolean
+  headlines: LiveShockHeadline[]
+  elapsed_seconds?: number
+  checked_at?: string
+}
+
+export interface LiveShockRadarData {
+  updated_at: string
+  elapsed_seconds: number
+  session_date: string
+  nifty_chg_pct: number
+  stocks_scanned: number
+  flagged_count: number
+  down_shock_count: number
+  up_surge_count: number
+  model_conflict_count: number
+  veto_count: number
+  veto_symbols: string[]
+  shocks: LiveShockItem[]
 }
 
 export interface StockXrayData {
@@ -2836,6 +2914,7 @@ export interface CommitteeReview {
   size_pct: number
   memo: string
   ai_memo?: CommitteeAiMemo | null
+  live_shock?: LiveShockVeto | null
 }
 
 export interface CommitteeAiMemo {
@@ -2907,6 +2986,7 @@ export interface CioBuyItem {
   bear_score: number
   cfa_score: number
   timing_note: string
+  live_shock_veto?: LiveShockVeto | null
   reason: string
   suggested_inr: number
 }

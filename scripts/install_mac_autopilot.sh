@@ -43,12 +43,9 @@ install_agents() {
   <string>${BACKEND_DIR}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${BACKEND_DIR}/venv/bin/uvicorn</string>
-    <string>app.main:app</string>
-    <string>--host</string>
-    <string>127.0.0.1</string>
-    <string>--port</string>
-    <string>8000</string>
+    <string>/bin/zsh</string>
+    <string>-lc</string>
+    <string>[ -f "$HOME/.zshrc" ] &amp;&amp; source "$HOME/.zshrc" >/dev/null 2>&1 || true; exec "${BACKEND_DIR}/venv/bin/uvicorn" app.main:app --host 127.0.0.1 --port 8000</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

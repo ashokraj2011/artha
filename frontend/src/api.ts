@@ -612,3 +612,15 @@ export async function fetchSdeLab(refresh = false): Promise<import('./types').Sd
   if (!res.ok) throw new Error('Failed to fit price equations')
   return res.json()
 }
+
+export async function fetchLiveShocks(refresh = false): Promise<import('./types').LiveShockRadarData> {
+  const res = await fetch(`${API_BASE}/shocks${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to scan live tape shocks')
+  return res.json()
+}
+
+export async function fetchWhyMoving(symbol: string): Promise<import('./types').LiveShockItem> {
+  const res = await fetch(`${API_BASE}/shocks/why/${encodeURIComponent(symbol)}`)
+  if (!res.ok) throw new Error(`Failed to investigate why ${symbol} is moving`)
+  return res.json()
+}

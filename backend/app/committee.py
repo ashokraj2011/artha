@@ -685,9 +685,24 @@ def _load_memos() -> dict[str, Any]:
 def attach_ai_memos(review: dict[str, Any]) -> dict[str, Any]:
     memos = _load_memos()
     session = review.get("session_date", "")
+    try:
+        from .shock_radar import get_active_shock_veto_map
+
+        shock_map = get_active_shock_veto_map()
+    except Exception:
+        shock_map = {}
     for bucket in ("new_ideas", "holdings"):
         for r in review.get(bucket) or []:
             r["ai_memo"] = memos.get(_memo_key(session, r))
+            r["live_shock"] = shock_map.get(str(r.get("symbol", "")).upper())
+    # Also dynamically attach live shock vetoes to CIO buys even on cached committee responses
+    cio = review.get("cio")
+    if isinstance(cio, dict) and shock_map:
+        for b in cio.get("buys") or []:
+            sv = shock_map.get(str(b.get("symbol", "")).upper())
+            if sv and sv.get("veto_buy"):
+                b["live_shock_veto"] = sv
+                b["timing_note"] = f"LIVE SHOCK VETO ({sv['day_chg_pct']:+.1f}%) — {sv.get('action_tag') or 'PAUSE BUY'}"
     try:
         from .llm import llm_status
 

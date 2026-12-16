@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Brain, Gavel, RefreshCw, ShieldAlert, SlidersHorizontal, Sparkles, TrendingDown, TrendingUp, Users } from 'lucide-react'
-import { fetchCommittee, generateCommitteeMemo, updateCioPolicy } from '../api'
-import type { CioPolicy, CommitteeAiMemo, CommitteeData, CommitteeReview } from '../types'
+import { fetchCommittee, fetchWhyMoving, generateCommitteeMemo, updateCioPolicy } from '../api'
+import type { CioPolicy, CommitteeAiMemo, CommitteeData, CommitteeReview, LiveShockItem } from '../types'
 
 interface CommitteePanelProps {
   onSelectStock: (symbol: string) => void
@@ -81,6 +81,16 @@ function ReviewCard({
   const [open, setOpen] = useState(false)
   const [writing, setWriting] = useState(false)
   const [memoErr, setMemoErr] = useState<string | null>(null)
+  const [whyData, setWhyData] = useState<LiveShockItem | null>(null)
+  const [whyLoading, setWhyLoading] = useState(false)
+  const handleWhy = async () => {
+    setWhyLoading(true)
+    try {
+      setWhyData(await fetchWhyMoving(r.symbol))
+    } finally {
+      setWhyLoading(false)
+    }
+  }
 
   const handleWrite = async () => {
     setWriting(true)
@@ -150,26 +160,61 @@ function ReviewCard({
         ))}
       </div>
 
+      {r.live_shock && (
+        <div className="mt-2 rounded-lg border border-rose-500/45 bg-rose-950/30 p-2 text-[10px]">
+          <div className="flex flex-wrap items-center justify-between gap-1 font-bold text-rose-200">
+            <span className="inline-flex items-center gap-1">
+              <ShieldAlert className="h-3 w-3 text-rose-400" />
+              LIVE SHOCK {r.live_shock.veto_buy ? 'VETO' : 'ALERT'} ({r.live_shock.day_chg_pct >= 0 ? '+' : ''}{r.live_shock.day_chg_pct}% · {r.live_shock.rvol}× vol)
+            </span>
+            <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] text-rose-100">{r.live_shock.action_tag}</span>
+          </div>
+          {r.live_shock.headline_reason && <div className="mt-1 text-rose-100/90">{r.live_shock.headline_reason}</div>}
+        </div>
+      )}
+
+      {whyData && whyData.found !== false && (
+        <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-950/20 p-2 text-[10px]">
+          <div className="flex items-center justify-between font-bold text-amber-200">
+            <span>
+              Live: ₹{whyData.price} ({whyData.day_chg_pct >= 0 ? '+' : ''}{whyData.day_chg_pct}% · {whyData.rvol}× vol · {whyData.scope})
+            </span>
+            <span>{whyData.action_tag}</span>
+          </div>
+          <div className="mt-1 text-slate-200">{whyData.headline_reason}</div>
+          <div className="mt-0.5 text-cyan-200">{whyData.playbook}</div>
+        </div>
+      )}
+
       {r.dissent.length > 0 && (
         <div className="mt-2 rounded-md border border-amber-500/25 bg-amber-950/15 px-2 py-1 text-[10px] text-amber-200">{r.dissent[0]}</div>
       )}
 
-      {r.ai_memo ? (
-        <div className="mt-2 flex items-start gap-1 text-[11px] text-violet-200">
-          <Sparkles className="mt-0.5 h-3 w-3 shrink-0 text-violet-400" />
-          <span>{r.ai_memo.headline}</span>
-        </div>
-      ) : (
-        aiEnabled && (
-          <button
-            onClick={handleWrite}
-            disabled={writing}
-            className="mt-2 inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/10 px-2 py-1 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/20 disabled:opacity-50"
-          >
-            <Sparkles className="h-3 w-3" /> {writing ? 'Writing memo...' : 'Write AI memo'}
-          </button>
-        )
-      )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {r.ai_memo ? (
+          <div className="flex items-start gap-1 text-[11px] text-violet-200">
+            <Sparkles className="mt-0.5 h-3 w-3 shrink-0 text-violet-400" />
+            <span>{r.ai_memo.headline}</span>
+          </div>
+        ) : (
+          aiEnabled && (
+            <button
+              onClick={handleWrite}
+              disabled={writing}
+              className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/10 px-2 py-1 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/20 disabled:opacity-50"
+            >
+              <Sparkles className="h-3 w-3" /> {writing ? 'Writing memo...' : 'Write AI memo'}
+            </button>
+          )
+        )}
+        <button
+          onClick={handleWhy}
+          disabled={whyLoading}
+          className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
+        >
+          <ShieldAlert className="h-3 w-3" /> {whyLoading ? 'Checking live news...' : 'Why Moving Today?'}
+        </button>
+      </div>
       {memoErr && <div className="mt-1 text-[10px] text-rose-300">{memoErr}</div>}
 
       <button onClick={() => setOpen((v) => !v)} className="mt-2 text-[11px] font-semibold text-slate-400 hover:text-slate-200">
@@ -471,24 +516,39 @@ export function CommitteePanel({ onSelectStock }: CommitteePanelProps) {
               </div>
               <div className="mt-2.5 space-y-2">
                 {cio.buys.map((b) => (
-                  <div key={b.symbol} className="rounded-lg border border-slate-800/90 bg-slate-900/60 p-2.5">
+                  <div
+                    key={b.symbol}
+                    className={`rounded-lg border p-2.5 ${
+                      b.live_shock_veto
+                        ? 'border-rose-500/50 bg-rose-950/25'
+                        : 'border-slate-800/90 bg-slate-900/60'
+                    }`}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button onClick={() => onSelectStock(b.symbol)} className="text-xs font-extrabold text-white hover:text-emerald-300">{b.symbol}</button>
                         <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                          b.action === 'Optional New Idea'
-                            ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
-                            : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                          b.live_shock_veto
+                            ? 'border-rose-400/60 bg-rose-500/25 text-rose-100'
+                            : b.action === 'Optional New Idea'
+                              ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                              : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
                         }`}>
-                          {b.action}
+                          {b.live_shock_veto ? 'LIVE SHOCK VETO' : b.action}
                         </span>
                         <span className="font-mono-num text-[10px] text-slate-400">₹{b.price} · Comp {b.composite.toFixed(0)}</span>
                       </div>
                       <div className="font-mono-num text-xs font-bold text-emerald-300">{fmtInr(b.suggested_inr)}</div>
                     </div>
+                    {b.live_shock_veto && (
+                      <div className="mt-1.5 rounded border border-rose-500/35 bg-rose-950/40 px-2 py-1 text-[10px] text-rose-100">
+                        <span className="font-bold">{b.live_shock_veto.day_chg_pct >= 0 ? '+' : ''}{b.live_shock_veto.day_chg_pct}% today ({b.live_shock_veto.rvol}× vol · {b.live_shock_veto.category}):</span>{' '}
+                        {b.live_shock_veto.headline_reason}
+                      </div>
+                    )}
                     <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                       <span>{b.reason}</span>
-                      <span className="font-mono-num text-[10px] text-cyan-300">{b.timing_note}</span>
+                      <span className={`font-mono-num text-[10px] ${b.live_shock_veto ? 'font-bold text-rose-300' : 'text-cyan-300'}`}>{b.timing_note}</span>
                     </div>
                     {(b.stop_loss || b.target_price) && (
                       <div className="mt-1 font-mono-num text-[10px] text-slate-500">

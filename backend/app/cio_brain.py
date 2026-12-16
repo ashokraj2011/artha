@@ -280,10 +280,17 @@ def build_cio_brief(
             "reason": why,
         })
 
-    # 3. Step 2: Deploy / Consolidate Queue (honoring IPS exclusions, concentration cap, gap guard)
+    # 3. Step 2: Deploy / Consolidate Queue (honoring IPS exclusions, concentration cap, gap guard & live shock veto)
+    try:
+        from .shock_radar import get_active_shock_veto_map
+
+        shock_vetoes = get_active_shock_veto_map()
+    except Exception:
+        shock_vetoes = {}
     blocked_by_policy: list[dict[str, str]] = []
     add_candidates: list[dict[str, Any]] = []
     fresh_candidates: list[dict[str, Any]] = []
+    shock_vetoed_buys: list[dict[str, Any]] = []
 
     for r in reviews:
         sym = r["symbol"]
@@ -319,6 +326,11 @@ def build_cio_brief(
             2.5 if v3.get("signal") == "Bullish 3D Pulse"
             else (-4.0 if v3.get("footprint") in ("Climax Exhaustion", "Heavy Distribution") else 0.0)
         )
+        sv = shock_vetoes.get(sym)
+        if sv and sv.get("veto_buy"):
+            timing = f"LIVE SHOCK VETO ({sv['day_chg_pct']:+.1f}%) — {sv.get('action_tag') or 'PAUSE BUY'}"
+            vol_rank_bonus -= 25.0
+            shock_vetoed_buys.append(sv)
         entry_obj = {
             "symbol": sym,
             "sector": sec,
@@ -334,6 +346,7 @@ def build_cio_brief(
             "bear_score": agents["bear"]["score"],
             "cfa_score": agents["cfa"]["score"],
             "timing_note": timing,
+            "live_shock_veto": sv if (sv and sv.get("veto_buy")) else None,
             "reason": bull_pts[0] if bull_pts else f"Composite {r['composite']:.0f} · CFA {agents['cfa']['score']:.0f}",
         }
         if r["owned"] and verdict == "Add More":
@@ -375,8 +388,11 @@ def build_cio_brief(
         else:
             b["suggested_inr"] = round(deploy_budget / n_primary_buys, 0)
 
-    # 4. Guardrails from Behaviour Coach, Goal Tracker, Concentration & Active Alerts
+    # 4. Guardrails from Behaviour Coach, Goal Tracker, Concentration, Shock Radar & Active Alerts
     guardrails: list[str] = []
+    if shock_vetoed_buys:
+        sv_txt = ", ".join(f"{x['symbol']} ({x['day_chg_pct']:+.1f}%, {x.get('category', 'Shock')})" for x in shock_vetoed_buys[:4])
+        guardrails.append(f"LIVE SHOCK VETO: Paused {len(shock_vetoed_buys)} Buy/Add More recommendation(s) due to live tape drop — {sv_txt}.")
     if need_shrink:
         guardrails.append(f"Stock count is {holdings_count} vs your target of {target_n} — Consolidate mode is prioritizing exits & existing-winner top-ups.")
     top_held = sorted(owned_reviews, key=lambda r: -float(r.get("position_weight_pct") or 0))

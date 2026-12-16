@@ -892,3 +892,21 @@ def zerodha_sync_now() -> dict:
 @app.post("/api/zerodha/disconnect")
 def zerodha_disconnect(clear_credentials: bool = Query(default=False)) -> dict:
     return disconnect_zerodha(clear_credentials=clear_credentials)
+
+
+# ---------------------------------------------------------------------------
+# Live Shock & Catalyst Radar ("Why Is X Moving Today?" + Buy Reality-Check Veto)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/shocks")
+def live_shocks_endpoint(refresh: bool = Query(default=False)) -> dict:
+    from .shock_radar import scan_live_shocks
+
+    return scan_live_shocks(force_refresh=refresh)
+
+
+@app.get("/api/shocks/why/{symbol}")
+def stock_shock_why_endpoint(symbol: str) -> dict:
+    from .shock_radar import investigate_stock_shock
+
+    return investigate_stock_shock(symbol)
