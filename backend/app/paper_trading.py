@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import math
+import socket
 import threading
 import time
 import uuid
@@ -692,6 +693,17 @@ def _apply_global_timing(state: dict[str, Any], echo: dict[str, Any], today: str
     return {"orders": limited + market, "limit_orders": limited, "market_orders": market}
 
 
+def _has_internet(timeout: float = 3.0) -> bool:
+    """Fast connectivity check so wake-from-sleep without Wi-Fi waits instead of failing."""
+    for host, port in (("query1.finance.yahoo.com", 443), ("1.1.1.1", 443)):
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Scheduler
 # ---------------------------------------------------------------------------
@@ -709,6 +721,8 @@ class PaperTradingScheduler:
             "error": None,
             "last_result": None,
             "auto_enabled": True,
+            "network_online": True,
+            "pending_catchup": False,
         }
 
     # -- scheduling ---------------------------------------------------------
@@ -719,27 +733,58 @@ class PaperTradingScheduler:
         self._thread.start()
 
     def _loop(self) -> None:
-        time.sleep(25)
+        time.sleep(10)
         while True:
             try:
                 if self.status.get("auto_enabled", True):
-                    self.maybe_run_preopen()
-                if self.status.get("auto_enabled", True) and self.should_run():
-                    self.run_cycle(trigger="auto")
+                    need_pre = self._needs_preopen()
+                    need_post = self.should_run()
+                    self.status["pending_catchup"] = bool(need_pre or need_post)
+                    if need_pre or need_post:
+                        if not _has_internet():
+                            self.status["network_online"] = False
+                            self.status["stage"] = "waiting_for_network"
+                            logger.info("Autopilot catch-up pending; waiting for internet connection...")
+                        else:
+                            self.status["network_online"] = True
+                            if self.status.get("stage") == "waiting_for_network":
+                                self.status["stage"] = "idle"
+                            if need_pre:
+                                self.maybe_run_preopen()
+                            if self.should_run():
+                                now = _now_ist()
+                                is_catchup = now.weekday() < 5 and (9 * 60) <= (now.hour * 60 + now.minute) < (15 * 60 + 45)
+                                self.run_cycle(trigger="catchup" if is_catchup else "auto")
+                            self.status["pending_catchup"] = False
             except Exception as exc:
                 logger.exception("Paper trading scheduler error: %s", exc)
-            time.sleep(300)
+            time.sleep(60)
 
-    # -- 09:00 IST pre-open: US + Asia forecast, alerts and global-timed entries ----------
+    def _needs_preopen(self) -> bool:
+        now = _now_ist()
+        if now.weekday() >= 5:
+            return False
+        minutes = now.hour * 60 + now.minute
+        # Run on time (08:50-09:14 IST) OR catch up anytime during the trading day if laptop was asleep at 09:00
+        if not (8 * 60 + 50 <= minutes < 15 * 60 + 30):
+            return False
+        st = _load_state()
+        return not (st and st.get("preopen_date") == now.date().isoformat())
+
+    # -- 09:00 IST pre-open (with missed-wake catch-up): US + Asia forecast & global-timed entries --
     def maybe_run_preopen(self, force: bool = False) -> dict[str, Any]:
         now = _now_ist()
         minutes = now.hour * 60 + now.minute
         st = _load_state()
+        is_catchup = False
         if not force:
-            if now.weekday() >= 5 or not (8 * 60 + 50 <= minutes < 9 * 60 + 14):
-                return {"skipped": "outside 08:50-09:14 IST weekday window"}
+            if now.weekday() >= 5 or not (8 * 60 + 50 <= minutes < 15 * 60 + 30):
+                return {"skipped": "outside weekday pre-open / catch-up window (08:50-15:30 IST)"}
             if st and st.get("preopen_date") == now.date().isoformat():
                 return {"skipped": "already ran today"}
+            is_catchup = minutes >= 9 * 60 + 15
+        if not _has_internet():
+            return {"skipped": "offline; will retry when network returns"}
         if not self._lock.acquire(blocking=False):
             return {"skipped": "cycle running"}
         try:
@@ -749,10 +794,14 @@ class PaperTradingScheduler:
             st = _load_state()
             if st is None:
                 return {"skipped": "arena not initialised"}
-            applied = _apply_global_timing(st, echo, now.date().isoformat())
+            # Preserve strict zero-look-ahead: only rewrite entry limits if market hasn't opened yet (or forced)
+            if not is_catchup or force:
+                applied = _apply_global_timing(st, echo, now.date().isoformat())
+            else:
+                applied = {"orders": 0, "note": "catch-up after 09:15 IST open — refreshed Global Echo without retroactive order edits"}
             st["preopen_date"] = now.date().isoformat()
             entry = {
-                "trigger": "preopen",
+                "trigger": "preopen_catchup" if is_catchup else "preopen",
                 "finished_at": datetime.now(timezone.utc).isoformat(),
                 "echo_mode": echo.get("mode"),
                 "asia_markets_in": echo.get("asia_markets_in"),
@@ -774,12 +823,8 @@ class PaperTradingScheduler:
         if st is None:
             return True
         target = _latest_completed_nse_date(now)
-        if (st.get("last_cycle_ist_date") or "") >= target:
-            return False
-        if now.weekday() >= 5:
-            return True
-        minutes = now.hour * 60 + now.minute
-        return minutes >= 15 * 60 + 45 or minutes < 9 * 60
+        # Catch up immediately on wake/boot whenever any completed NSE close was missed!
+        return (st.get("last_cycle_ist_date") or "") < target
 
     def next_run_hint(self) -> str:
         now = _now_ist()
@@ -793,9 +838,9 @@ class PaperTradingScheduler:
             while nxt.weekday() >= 5:
                 nxt += timedelta(days=1)
             return f"{nxt.strftime('%a %d %b')} 15:45 IST"
-        if now.weekday() < 5 and (9 * 60) <= minutes < (15 * 60 + 45):
-            return f"Today {now.strftime('%d %b')} 15:45 IST"
-        return "Within 5 minutes"
+        if not self.status.get("network_online", True):
+            return "Queued — waiting for internet"
+        return "Catch-up within 1 min"
 
     # -- cycle --------------------------------------------------------------
     def trigger_async(self, trigger: str = "manual") -> dict[str, Any]:
@@ -834,8 +879,12 @@ class PaperTradingScheduler:
             syms |= {r["symbol"] for r in state["ledger"] if not r.get("final")}
             bars = fetch_daily_bars(sorted(syms), period="3mo")
             bdf = bars.get(BENCHMARK_SYMBOL)
-            calendar = [str(ix.date()) for ix in bdf.index] if bdf is not None else []
+            target_nse_date = _latest_completed_nse_date(_now_ist())
+            # Filter strictly to completed NSE sessions so mid-day wake catch-up NEVER reads a partial intraday bar
+            calendar = [str(ix.date()) for ix in bdf.index if str(ix.date()) <= target_nse_date] if bdf is not None else []
             latest = calendar[-1] if calendar else None
+            if not latest:
+                raise RuntimeError("No market bars fetched (likely offline) — will retry when laptop reconnects.")
 
             # 2. Process new sessions (or initialise the arena on first run)
             self._stage("process_bars")
