@@ -389,7 +389,14 @@ def _process_new_bars(state: dict[str, Any], bars: dict[str, Any], calendar: lis
 # Signal generation from live Artha engines
 # ---------------------------------------------------------------------------
 
-def _candidate(sym: str, price: float, score: float, sl: Any, tgt: Any, note: str, sector: str = "", max_hold: int = DEFAULT_MAX_HOLD) -> dict[str, Any]:
+def _candidate(sym: str, price: float, score: float, sl: Any, tgt: Any, note: str, sector: str = "", max_hold: Optional[int] = None) -> dict[str, Any]:
+    if max_hold is None:
+        try:
+            from .beast_evolution import get_execution_policy
+
+            max_hold = int(get_execution_policy().get("default_max_hold") or DEFAULT_MAX_HOLD)
+        except Exception:
+            max_hold = DEFAULT_MAX_HOLD
     stop, target = _levels(float(price), sl, tgt)
     return {
         "symbol": sym.upper(),
@@ -658,6 +665,12 @@ def _apply_global_timing(state: dict[str, Any], echo: dict[str, Any], today: str
     strat = state["strategies"].get("omni_global")
     if not strat:
         return {"orders": 0}
+    try:
+        from .beast_evolution import get_execution_policy
+
+        gap_thresh = float(get_execution_policy().get("gap_chase_threshold_pct") or GAP_CHASE_THRESHOLD_PCT)
+    except Exception:
+        gap_thresh = GAP_CHASE_THRESHOLD_PCT
     rows = {r["symbol"]: r for r in echo.get("all_stocks") or []}
     limited = market = 0
     for o in strat["pending"]:
@@ -668,7 +681,7 @@ def _apply_global_timing(state: dict[str, Any], echo: dict[str, Any], today: str
         reliable = bool(r and (r.get("oos_sign_hit_pct") or 0) >= 58.0)
         o["predicted_gap_pct"] = pred
         o["timing_mode"] = echo.get("mode")
-        if pred is not None and reliable and pred >= GAP_CHASE_THRESHOLD_PCT:
+        if pred is not None and reliable and pred >= gap_thresh:
             o["limit_price"] = round(o["ref_price"] * (1.0 + GAP_LIMIT_BUFFER), 2)
             o["timing_note"] = f"pre-open forecast {pred:+.1f}% gap → limit ₹{o['limit_price']} (no chase)"
             limited += 1
@@ -873,6 +886,13 @@ class PaperTradingScheduler:
                 from .goal_tracker import update_goal_tracker
 
                 result["goal_tracker"] = update_goal_tracker()
+                try:
+                    from .living_exchange import compute_living_exchange
+
+                    le = compute_living_exchange(force_refresh=True)
+                    result["living_exchange_sessions"] = le.get("sessions")
+                except Exception as le_exc:
+                    logger.warning("Living exchange daily memory refresh skipped: %s", le_exc)
                 from .evolution_engine import run_evolution_cycle
 
                 evo_rep = run_evolution_cycle(paper_state=state, force_layer1=False, trigger="daily")
@@ -1065,6 +1085,7 @@ def get_paper_dashboard() -> dict[str, Any]:
         "feedback": get_model_feedback_report(),
         "rl_bandit": _safe_bandit_report(state),
         "evolution": _safe_evolution_report(),
+        "beast": _safe_beast_report(),
     }
 
 
@@ -1085,4 +1106,14 @@ def _safe_evolution_report() -> Optional[dict[str, Any]]:
         return get_evolution_report()
     except Exception as exc:
         logger.warning("Evolution report failed: %s", exc)
+        return None
+
+
+def _safe_beast_report() -> Optional[dict[str, Any]]:
+    try:
+        from .beast_evolution import get_beast_report
+
+        return get_beast_report(run_mutations=False)
+    except Exception as exc:
+        logger.warning("Beast report failed: %s", exc)
         return None

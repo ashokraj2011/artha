@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Cpu, RefreshCw, Search, ShieldCheck } from 'lucide-react'
-import { fetchNeuralPatternNet } from '../api'
+import { AlertTriangle, Cpu, RefreshCw, Search, ShieldCheck, Zap } from 'lucide-react'
+import { fetchNeuralPatternNet, runNeuralWeightFeedback } from '../api'
 import type { NeuralPatternData, NeuralPatternStock } from '../types'
 
 interface NeuralPatternPanelProps {
@@ -44,8 +44,9 @@ export function NeuralPatternPanel({ onSelectStock }: NeuralPatternPanelProps) {
   const [data, setData] = useState<NeuralPatternData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [filter, setFilter] = useState<'all' | 'buys' | 'holdings' | 'caution'>('buys')
+  const [filter, setFilter] = useState<'all' | 'buys' | 'holdings' | 'caution'>('holdings')
   const [search, setSearch] = useState('')
+  const [updatingFb, setUpdatingFb] = useState(false)
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true)
@@ -62,6 +63,18 @@ export function NeuralPatternPanel({ onSelectStock }: NeuralPatternPanelProps) {
   useEffect(() => {
     load(false)
   }, [load])
+
+  const handleFeedbackBackprop = async () => {
+    setUpdatingFb(true)
+    try {
+      const fb = await runNeuralWeightFeedback()
+      setData((prev) => (prev ? { ...prev, feedback: fb } : prev))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Feedback backprop failed')
+    } finally {
+      setUpdatingFb(false)
+    }
+  }
 
   const rows = useMemo(() => {
     const src = data?.stocks ?? []
@@ -153,16 +166,19 @@ export function NeuralPatternPanel({ onSelectStock }: NeuralPatternPanelProps) {
             <div className="text-[10px] text-slate-500">vs {oos.base_hit_rate_pct}% base rate</div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[10px] uppercase text-slate-400">Neural Buys / Caution</div>
-            <div className="mt-0.5 font-mono-num text-sm font-black text-white">
-              <span className="text-fuchsia-300">{data.top_buys.length}</span> / <span className="text-rose-300">{data.top_caution.length}</span>
+            <div className="text-[10px] uppercase text-slate-400">OOS 5D Price MAE / Band</div>
+            <div className="mt-0.5 font-mono-num text-sm font-black text-amber-200">
+              {oos.oos_price_mae_5d_pct ?? '—'}% <span className="text-xs text-slate-400">· {oos.oos_band_coverage_5d_pct ?? '—'}% in-band</span>
             </div>
-            <div className="text-[10px] text-slate-500">{data.stocks_scored} stocks scored</div>
+            <div className="text-[10px] text-slate-500">Pinball q10–q50–q90 (target 80%)</div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[10px] uppercase text-slate-400">Compute</div>
-            <div className="mt-0.5 font-mono-num text-sm font-black text-cyan-300">{data.elapsed_seconds}s</div>
-            <div className="text-[10px] text-slate-500">{arch.weights_saved ? 'Weights saved (.pt)' : 'In memory'}</div>
+            <div className="text-[10px] uppercase text-slate-400">Weights Version</div>
+            <div className="mt-0.5 font-mono-num text-sm font-black text-cyan-300">
+              v{data.feedback?.weight_version ?? arch.weight_version ?? 1}{' '}
+              <span className="text-xs text-slate-400">({data.feedback?.updates_applied ?? 0} backprop)</span>
+            </div>
+            <div className="text-[10px] text-slate-500">{data.elapsed_seconds}s · {arch.weights_saved ? '.pt saved' : 'in memory'}</div>
           </div>
         </div>
 
@@ -171,6 +187,58 @@ export function NeuralPatternPanel({ onSelectStock }: NeuralPatternPanelProps) {
           <span>{oos.honest_verdict}</span>
         </div>
       </div>
+
+      {/* ONLINE FEEDBACK BACKPROPAGATION & WEIGHT EVOLUTION */}
+      {data.feedback && (
+        <div className="rounded-2xl border border-cyan-500/30 bg-[#0A1324] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h4 className="flex items-center gap-2 text-sm font-extrabold text-white">
+                <Zap className="h-4 w-4 text-cyan-300" /> Self-Adjusting Weight Feedback Loop (Experience-Replay Backprop · v{data.feedback.weight_version})
+              </h4>
+              <p className="mt-0.5 max-w-3xl text-xs text-slate-400">
+                Logs every stock&apos;s 5-day rupee price forecast daily. Once real T+5 prices arrive ({data.feedback.pending_for_backprop}/{data.feedback.min_feedback_required} ready),
+                PyTorch runs low-LR backpropagation (80% historical replay + 20% live errors) and promotes new weights ONLY if Pinball Loss beats Champion.
+              </p>
+            </div>
+            <button
+              onClick={handleFeedbackBackprop}
+              disabled={updatingFb}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${updatingFb ? 'animate-spin' : ''}`} />
+              {updatingFb ? 'Running Backprop...' : 'Grade & Adjust Weights'}
+            </button>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+              <div className="text-[10px] uppercase text-slate-500">Logged 5D Forecasts</div>
+              <div className="font-mono-num text-sm font-black text-white">
+                {data.feedback.total_logged.toLocaleString('en-IN')} <span className="text-[11px] font-normal text-slate-400">({data.feedback.logged_days}d)</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+              <div className="text-[10px] uppercase text-slate-500">Matured / Ready</div>
+              <div className="font-mono-num text-sm font-black text-cyan-300">
+                {data.feedback.matured_count} <span className="text-[11px] font-normal text-slate-400">({data.feedback.pending_for_backprop}/{data.feedback.min_feedback_required} queued)</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+              <div className="text-[10px] uppercase text-slate-500">Live Realized MAE</div>
+              <div className="font-mono-num text-sm font-black text-white">
+                {data.feedback.live_mae_pct !== null ? `${data.feedback.live_mae_pct}%` : 'Pending T+5'}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+              <div className="text-[10px] uppercase text-slate-500">Live Band Coverage</div>
+              <div className="font-mono-num text-sm font-black text-emerald-300">
+                {data.feedback.live_in_band_pct !== null ? `${data.feedback.live_in_band_pct}%` : 'Pending T+5'}
+              </div>
+            </div>
+          </div>
+          <p className="mt-2 text-[11px] text-slate-400">{data.feedback.last_reason}</p>
+        </div>
+      )}
 
       {/* LIVE SCORED STOCKS WITH 30-DAY ATTENTION HEATMAPS */}
       <div className="rounded-2xl border border-slate-800 bg-[#0C1324] p-5">
@@ -209,12 +277,12 @@ export function NeuralPatternPanel({ onSelectStock }: NeuralPatternPanelProps) {
             <thead>
               <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
                 <th className="py-2 pr-2">Stock</th>
-                <th className="py-2 px-2 text-right">Price</th>
-                <th className="py-2 px-2 text-right">P(Beat NIFTY 10D)</th>
-                <th className="py-2 px-2 text-right">Exp 10D α</th>
+                <th className="py-2 px-2 text-right">Now (₹)</th>
+                <th className="py-2 px-2">Neural 5-Day Price Forecast (p10 — p50 — p90)</th>
+                <th className="py-2 px-2 text-right">10D α Odds</th>
                 <th className="py-2 px-2">Pattern Shape</th>
                 <th className="py-2 px-2">30-Day Attention Map</th>
-                <th className="py-2 pl-2">Signal vs Omni-ML</th>
+                <th className="py-2 pl-2">Signal</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -230,13 +298,33 @@ export function NeuralPatternPanel({ onSelectStock }: NeuralPatternPanelProps) {
                     <div className="text-[10px] text-slate-500">{s.sector}</div>
                   </td>
                   <td className="py-2.5 px-2 text-right font-mono-num font-bold text-white">₹{s.price}</td>
-                  <td className="py-2.5 px-2 text-right font-mono-num">
-                    <span className={`font-black ${s.neural_win_prob_pct >= 53 ? 'text-fuchsia-300' : s.neural_win_prob_pct <= 45 ? 'text-rose-300' : 'text-slate-200'}`}>
-                      {s.neural_win_prob_pct}%
-                    </span>
+                  <td className="py-2.5 px-2 font-mono-num">
+                    {s.pred_5d_mid !== undefined ? (
+                      <>
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          <span className="text-rose-300">₹{s.pred_5d_low}</span>
+                          <span className="text-slate-600">—</span>
+                          <span className={`font-black ${(s.pred_5d_mid_pct ?? 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                            ₹{s.pred_5d_mid} ({pct(s.pred_5d_mid_pct ?? 0)})
+                          </span>
+                          <span className="text-slate-600">—</span>
+                          <span className="text-emerald-300">₹{s.pred_5d_high}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          5D Band {pct(s.pred_5d_low_pct ?? 0, 1)} to {pct(s.pred_5d_high_pct ?? 0, 1)}
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-slate-500">—</span>
+                    )}
                   </td>
-                  <td className={`py-2.5 px-2 text-right font-mono-num font-bold ${s.expected_10d_pct >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
-                    {pct(s.expected_10d_pct)}
+                  <td className="py-2.5 px-2 text-right font-mono-num">
+                    <div className={`font-black ${s.neural_win_prob_pct >= 53 ? 'text-fuchsia-300' : s.neural_win_prob_pct <= 45 ? 'text-rose-300' : 'text-slate-200'}`}>
+                      {s.neural_win_prob_pct}%
+                    </div>
+                    <div className={`text-[10px] ${s.expected_10d_pct >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      10D α {pct(s.expected_10d_pct)}
+                    </div>
                   </td>
                   <td className="py-2.5 px-2">
                     <div className="font-semibold text-slate-200">{s.pattern}</div>

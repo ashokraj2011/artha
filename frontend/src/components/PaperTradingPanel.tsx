@@ -6,13 +6,17 @@ import {
   Brain,
   Clock,
   Crown,
+  Dna,
+  Flame,
   FlaskConical,
+  History,
   Pause,
   Play,
   RefreshCw,
+  ShieldCheck,
   Target,
 } from 'lucide-react'
-import { fetchPaperDashboard, runEvolutionCheck, runPaperCycle, setPaperAuto } from '../api'
+import { fetchPaperDashboard, runBeastEvolve, runPaperCycle, setPaperAuto } from '../api'
 import type { PaperDashboardData, PaperEquityPoint, PaperStrategyStats } from '../types'
 
 interface PaperTradingPanelProps {
@@ -162,10 +166,10 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
   const handleEvolveNow = async () => {
     setEvolving(true)
     try {
-      await runEvolutionCheck(false)
+      await runBeastEvolve()
       await load()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Evolution check failed')
+      setError(err instanceof Error ? err.message : 'Beast evolution check failed')
     } finally {
       setEvolving(false)
     }
@@ -175,6 +179,7 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
   const fb = data?.feedback
   const rl = data?.rl_bandit
   const evo = data?.evolution
+  const beast = data?.beast
   const sched = data?.scheduler
 
   const series = useMemo(() => {
@@ -570,22 +575,27 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
         </div>
       </div>
 
-      {/* FULL-STACK SELF-EVOLUTION ENGINE (6 CLOSED LOOPS) */}
+      {/* FULL-STACK 8-LOOP SELF-LEARNING BEAST */}
       {evo && (
-        <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#071A14] via-[#0C1324] to-[#0B0F1E] p-5">
+        <div className="rounded-2xl border border-emerald-500/35 bg-gradient-to-br from-[#071A14] via-[#0C1324] to-[#120A1E] p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="flex items-center gap-2 text-sm font-extrabold text-white">
-                  <Brain className="h-4 w-4 text-emerald-300" /> Full-Stack Self-Evolution Engine · Gen {evo.generation}
+                  <Flame className="h-4 w-4 text-emerald-300" /> Artha Self-Learning Beast · Gen {evo.generation}
                 </h3>
+                {beast && (
+                  <span className="rounded-full border border-fuchsia-400/40 bg-fuchsia-500/15 px-2.5 py-0.5 font-mono-num text-[10px] font-black text-fuchsia-200">
+                    Beast IQ {beast.beast_iq}/100
+                  </span>
+                )}
                 <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-emerald-200">
                   {evo.loops_active}/{evo.loops_total} Closed Loops Armed
                 </span>
               </div>
               <p className="mt-0.5 max-w-3xl text-xs text-slate-400">
-                Every layer of Artha now evolves automatically after 15:45 IST with strict Champion-vs-Challenger out-of-sample (OOS) adoption gates —
-                no new weights ever go live unless they beat the current Champion on unseen newest sessions.
+                Every layer of Artha evolves automatically after 15:45 IST with strict Champion-vs-Challenger out-of-sample (OOS) adoption gates,
+                Episodic Market Memory, Model Darwinism (alpha-decay auto-muting), and Adaptive Execution Rules.
               </p>
             </div>
             <button
@@ -594,11 +604,11 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
               className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${evolving ? 'animate-spin' : ''}`} />
-              {evolving ? 'Checking OOS...' : 'Run Evolution Check'}
+              {evolving ? 'Evolving Beast...' : 'Evolve Beast Now'}
             </button>
           </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             {/* Loop 1: Committee Chair */}
             {evo.loops.committee_chair && (
               <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
@@ -688,7 +698,246 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
                 <p className="mt-1 text-[10px] text-slate-400">{evo.loops.exit_geometry.suggestion}</p>
               </div>
             )}
+
+            {/* Loop 7: PyTorch Neural Price Net Feedback Backprop */}
+            {evo.loops.neural_price_backprop && (
+              <div className="rounded-xl border border-fuchsia-500/30 bg-fuchsia-950/15 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-fuchsia-200">7. PyTorch Neural Price Backprop</span>
+                  <span className="rounded bg-fuchsia-500/20 px-1.5 py-0.5 font-mono-num text-[10px] text-fuchsia-200">
+                    v{evo.loops.neural_price_backprop.weight_version} ({evo.loops.neural_price_backprop.updates_applied} adj)
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono-num text-xs text-white">
+                  {evo.loops.neural_price_backprop.total_logged} logged · {evo.loops.neural_price_backprop.pending_for_backprop}/{evo.loops.neural_price_backprop.min_feedback_required} ready
+                </div>
+                <p className="mt-1 text-[10px] text-slate-400">{evo.loops.neural_price_backprop.reason}</p>
+              </div>
+            )}
+
+            {/* Loop 8: Beast Model Darwinism & Adaptive Execution */}
+            {evo.loops.beast_darwinism_exec && (
+              <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-emerald-200">8. Darwinism &amp; Adaptive Rules</span>
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono-num text-[10px] text-emerald-200">
+                    Rule v{evo.loops.beast_darwinism_exec.exec_version}
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono-num text-xs text-white">
+                  {evo.loops.beast_darwinism_exec.episodes_indexed} episodes · {evo.loops.beast_darwinism_exec.thriving_models} thriving · {evo.loops.beast_darwinism_exec.muted_models} muted
+                </div>
+                <p className="mt-1 text-[10px] text-slate-400">{evo.loops.beast_darwinism_exec.reason}</p>
+              </div>
+            )}
           </div>
+
+          {/* BEAST CORE: EPISODIC MEMORY + MODEL DARWINISM + ADAPTIVE EXECUTION */}
+          {beast && (
+            <div className="mt-5 space-y-4">
+              {/* A. Episodic Market Memory ("Déjà Vu Regime Matcher") */}
+              {beast.episodic_memory?.ready && (
+                <div className="rounded-xl border border-cyan-500/25 bg-slate-950/70 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h4 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-cyan-200">
+                        <History className="h-3.5 w-3.5 text-cyan-300" /> Episodic Market Memory · Déjà Vu Regime Matcher
+                      </h4>
+                      <p className="mt-1 text-xs text-slate-300">{beast.episodic_memory.summary}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 font-mono-num text-[11px]">
+                      <span className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-slate-300">
+                        {beast.episodic_memory.episodes_indexed} sessions indexed
+                      </span>
+                      <span className={`rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 font-bold ${tone(beast.episodic_memory.avg_nifty_5d_pct)}`}>
+                        Twin +5D: {pct(beast.episodic_memory.avg_nifty_5d_pct)}
+                      </span>
+                      <span className={`rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 font-bold ${tone(beast.episodic_memory.avg_nifty_10d_pct)}`}>
+                        Twin +10D: {pct(beast.episodic_memory.avg_nifty_10d_pct)} ({beast.episodic_memory.positive_10d_rate_pct}% up)
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Favored & Lagging Sectors */}
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="font-semibold text-slate-400">Next-10D Twin Winners:</span>
+                    {(beast.episodic_memory.favored_sectors ?? []).map((s) => (
+                      <span key={s.id} className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 font-mono-num font-bold text-emerald-200">
+                        {s.name} {pct(s.avg_10d_pct, 1)}
+                      </span>
+                    ))}
+                    <span className="ml-2 font-semibold text-slate-400">Laggards:</span>
+                    {(beast.episodic_memory.lagging_sectors ?? []).map((s) => (
+                      <span key={s.id} className="rounded-full border border-rose-500/35 bg-rose-500/10 px-2.5 py-0.5 font-mono-num font-bold text-rose-200">
+                        {s.name} {pct(s.avg_10d_pct, 1)}
+                      </span>
+                    ))}
+                  </div>
+
+                  {/* Top-5 Historical Regime Twins */}
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                          <th className="py-1.5 pr-2">Historical Twin Date</th>
+                          <th className="py-1.5 px-2">DNA Match</th>
+                          <th className="py-1.5 px-2">Regime / VIX</th>
+                          <th className="py-1.5 px-2 text-right">NIFTY +5D</th>
+                          <th className="py-1.5 px-2 text-right">NIFTY +10D</th>
+                          <th className="py-1.5 px-2">Top Winning Sector (+10D)</th>
+                          <th className="py-1.5 pl-2">Lagging Sector (+10D)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {(beast.episodic_memory.twins ?? []).map((tw) => (
+                          <tr key={tw.date}>
+                            <td className="py-1.5 pr-2 font-mono-num font-bold text-white">{tw.date}</td>
+                            <td className="py-1.5 px-2 font-mono-num font-bold text-cyan-300">{tw.similarity_pct.toFixed(1)}%</td>
+                            <td className="py-1.5 px-2 text-[11px] text-slate-300">
+                              {tw.regime} <span className="font-mono-num text-slate-500">· VIX {tw.vix}</span>
+                            </td>
+                            <td className={`py-1.5 px-2 text-right font-mono-num font-bold ${tone(tw.nifty_fwd_5d_pct)}`}>{pct(tw.nifty_fwd_5d_pct)}</td>
+                            <td className={`py-1.5 px-2 text-right font-mono-num font-bold ${tone(tw.nifty_fwd_10d_pct)}`}>{pct(tw.nifty_fwd_10d_pct)}</td>
+                            <td className="py-1.5 px-2 font-mono-num text-[11px] text-emerald-300">{tw.top_winner_10d}</td>
+                            <td className="py-1.5 pl-2 font-mono-num text-[11px] text-rose-300">{tw.top_loser_10d}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* B. Model Darwinism + C. Adaptive Execution Policy */}
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+                {/* Model Darwinism Survival Table (2 cols) */}
+                {beast.darwinism && (
+                  <div className="rounded-xl border border-amber-500/25 bg-slate-950/70 p-4 xl:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                        <Dna className="h-3.5 w-3.5 text-amber-300" /> Signal &amp; Model Darwinism (Survival of the Fittest)
+                      </h4>
+                      <span className="font-mono-num text-[10px] text-slate-400">
+                        {beast.darwinism.models_tracked} tracked · {beast.darwinism.thriving_count} thriving · {beast.darwinism.muted_count} muted
+                      </span>
+                    </div>
+                    <div className="mt-2.5 overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                            <th className="py-1.5 pr-2">Engine / Bot</th>
+                            <th className="py-1.5 px-2">Fitness</th>
+                            <th className="py-1.5 px-2">State</th>
+                            <th className="py-1.5 px-2 text-right">Trust</th>
+                            <th className="py-1.5 px-2 text-right">Live α</th>
+                            <th className="py-1.5 pl-2">Telemetry / OOS Gate</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/60">
+                          {beast.darwinism.models.map((m) => {
+                            const badgeCls =
+                              m.status === 'Thriving'
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                                : m.status === 'Adapting'
+                                  ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
+                                  : m.status.includes('Muted')
+                                    ? 'border-rose-500/40 bg-rose-500/15 text-rose-200'
+                                    : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                            return (
+                              <tr key={m.id}>
+                                <td className="py-1.5 pr-2">
+                                  <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                                    <span className="h-2 w-2 rounded-full" style={{ background: STRAT_COLORS[m.id] ?? '#94a3b8' }} />
+                                    {m.name}
+                                  </span>
+                                </td>
+                                <td className="py-1.5 px-2">
+                                  <div className="flex items-center gap-1.5">
+                                    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-800">
+                                      <div
+                                        className={`h-full rounded-full ${m.fitness >= 64 ? 'bg-emerald-400' : m.fitness >= 48 ? 'bg-cyan-400' : 'bg-amber-400'}`}
+                                        style={{ width: `${Math.min(100, m.fitness)}%` }}
+                                      />
+                                    </div>
+                                    <span className="font-mono-num text-[11px] font-bold text-white">{m.fitness}</span>
+                                  </div>
+                                </td>
+                                <td className="py-1.5 px-2">
+                                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeCls}`}>{m.status}</span>
+                                </td>
+                                <td className={`py-1.5 px-2 text-right font-mono-num font-bold ${m.trust_multiplier > 1 ? 'text-emerald-300' : m.trust_multiplier < 1 ? 'text-amber-300' : 'text-slate-300'}`}>
+                                  ×{m.trust_multiplier.toFixed(2)}
+                                </td>
+                                <td className={`py-1.5 px-2 text-right font-mono-num ${tone(m.alpha_vs_nifty_pct)}`}>
+                                  {pct(m.alpha_vs_nifty_pct)}
+                                </td>
+                                <td className="py-1.5 pl-2 text-[10px] text-slate-400">{m.oos_note}</td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* Adaptive Execution Policy (1 col) */}
+                {beast.execution_policy && (
+                  <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-200">
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" /> Adaptive Execution Policy
+                      </h4>
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-emerald-200">
+                        v{beast.execution_policy.version}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Live trade-execution DNA governing stop buffers, hold window &amp; pre-open gap chasing across the arena.
+                    </p>
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                        <div className="text-[10px] uppercase text-slate-500">Stop Buffer</div>
+                        <div className="font-mono-num text-sm font-black text-white">{beast.execution_policy.stop_atr_mult}× ATR</div>
+                      </div>
+                      <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                        <div className="text-[10px] uppercase text-slate-500">Target R/R</div>
+                        <div className="font-mono-num text-sm font-black text-white">{beast.execution_policy.target_rr}:1</div>
+                      </div>
+                      <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                        <div className="text-[10px] uppercase text-slate-500">Max Hold</div>
+                        <div className="font-mono-num text-sm font-black text-white">{beast.execution_policy.default_max_hold} days</div>
+                      </div>
+                      <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                        <div className="text-[10px] uppercase text-slate-500">Gap Chase Guard</div>
+                        <div className="font-mono-num text-sm font-black text-white">≥ +{beast.execution_policy.gap_chase_threshold_pct}%</div>
+                      </div>
+                    </div>
+                    <div className="mt-3">
+                      <div className="flex items-center justify-between font-mono-num text-[10px] text-slate-400">
+                        <span>Closed Trades Sample</span>
+                        <span>
+                          {beast.execution_policy.closed_trades ?? 0} / {beast.execution_policy.min_required ?? 30}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-emerald-400"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              ((beast.execution_policy.closed_trades ?? 0) / (beast.execution_policy.min_required ?? 30)) * 100
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                      <p className="mt-2 text-[10px] text-slate-400">{beast.execution_policy.reason}</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {evo.changelog.length > 0 && (
             <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-[11px]">

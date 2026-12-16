@@ -505,6 +505,12 @@ export async function runEvolutionCheck(forceLayer1 = false): Promise<import('./
   return res.json()
 }
 
+export async function runBeastEvolve(): Promise<import('./types').BeastReport> {
+  const res = await fetch(`${API_BASE}/beast/evolve`, { method: 'POST' })
+  if (!res.ok) throw new Error('Failed to run Self-Learning Beast evolution')
+  return res.json()
+}
+
 export async function fetchAtlasOverview(): Promise<import('./types').AtlasOverviewData> {
   const res = await fetch(`${API_BASE}/atlas`)
   if (!res.ok) throw new Error('Failed to load Artha Atlas')
@@ -532,6 +538,12 @@ export async function fetchLivingExchange(refresh = false): Promise<import('./ty
 export async function fetchNeuralPatternNet(refresh = false): Promise<import('./types').NeuralPatternData> {
   const res = await fetch(`${API_BASE}/quant/neural-net${refresh ? '?refresh=true' : ''}`)
   if (!res.ok) throw new Error('Failed to run Neural Pattern Net')
+  return res.json()
+}
+
+export async function runNeuralWeightFeedback(): Promise<import('./types').NeuralFeedbackSummary> {
+  const res = await fetch(`${API_BASE}/quant/neural-net/feedback`, { method: 'POST' })
+  if (!res.ok) throw new Error('Failed to run neural weight feedback update')
   return res.json()
 }
 

@@ -89,6 +89,7 @@ def get_atlas_overview() -> dict[str, Any]:
         evo = get_evolution_report()
     except Exception:
         evo = {}
+    beast = get_portfolio_state("artha_beast_state_v1") or {}
     try:
         from .paper_trading import paper_scheduler
 
@@ -319,7 +320,7 @@ def get_atlas_overview() -> dict[str, Any]:
             "color": "#a3e635",
             "plain_english": "Every model trades its own virtual ₹10 Lakh account head-to-head every day with real next-open fills and 0.25% brokerage costs — proving which model actually makes money, not just backtests.",
             "live_summary": f"{bot_count} bots active · next auto cycle: {next_run} · current leader: {best_bot_name} ({best_bot_ret:+.2f}%).",
-            "feeds_into": ["RL Contextual Bandit", "6-Loop Evolution Engine"],
+            "feeds_into": ["RL Contextual Bandit", "8-Loop Self-Learning Beast"],
             "when_to_check": "Weekly leaderboard check",
         },
         {
@@ -341,15 +342,15 @@ def get_atlas_overview() -> dict[str, Any]:
             "id": "evolution",
             "col": 3,
             "layer": "Self-Learning & RL",
-            "title": "6-Loop Evolution Engine",
-            "badge": f"Gen {evo.get('generation', 1)} · {evo.get('loops_active', 6)}/{evo.get('loops_total', 6)} Armed",
-            "metric": "OOS Champion-Gated",
+            "title": "8-Loop Self-Learning Beast",
+            "badge": f"Gen {evo.get('generation', 1)} · {evo.get('loops_active', 8)}/{evo.get('loops_total', 8)} Armed",
+            "metric": f"Beast IQ {beast.get('beast_iq', '—')}/100" if beast.get("beast_iq") else "OOS Champion-Gated",
             "status": "live",
             "tab": "paper",
             "color": "#10b981",
-            "plain_english": "The master self-improvement controller. Grades every model against real market outcomes and promotes new weights ONLY when a Challenger beats the Champion on unseen newest sessions.",
-            "live_summary": f"Gen {evo.get('generation', 1)} · guards Committee Chair, Omni-ML, RL Bandit, Weekly Layer-1 ML, Rolling SDE/Ridge, and Exit Geometry.",
-            "feeds_into": ["Omni-ML", "Central Brain (CIO)", "Layer-1 Swing ML"],
+            "plain_english": "Artha's unified self-evolving organism: Episodic Market Memory (Déjà Vu twin matching across 246+ sessions), Model Darwinism (auto-muting decaying alpha), Adaptive Stop/Hold rules, and PyTorch neural weight backprop — all OOS Champion-gated.",
+            "live_summary": f"Gen {evo.get('generation', 1)} · {evo.get('loops_active', 8)}/{evo.get('loops_total', 8)} closed loops · Episodic Memory + Model Darwinism + Adaptive Execution + Neural Price Backprop.",
+            "feeds_into": ["Omni-ML", "Central Brain (CIO)", "Layer-1 Swing ML", "Neural 1D-CNN"],
             "when_to_check": "Autopilot (runs daily 15:45 IST)",
         },
 

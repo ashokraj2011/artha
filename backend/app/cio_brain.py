@@ -410,6 +410,19 @@ def build_cio_brief(
         if sec_blocks:
             guardrails.append(f"IPS Filter blocked {len(sec_blocks)} idea(s) in excluded sectors ({', '.join(sec_blocks[:5])}).")
 
+    # Episodic Memory insight from Beast Core
+    try:
+        from .beast_evolution import compute_episodic_memory
+
+        mem = compute_episodic_memory()
+        if mem.get("ready"):
+            favs = ", ".join(s["name"] for s in (mem.get("favored_sectors") or [])[:2])
+            guardrails.append(
+                f"Episodic Memory ({mem['episodes_indexed']}d): 5 regime twins averaged {mem['avg_nifty_10d_pct']:+.1f}% over 10d (led by {favs})."
+            )
+    except Exception:
+        pass
+
     # 5. Executive 1-Line Verdict
     primary_buys = [b for b in buys_out if b["action"] != "Optional New Idea"]
     if stance == "Defensive":

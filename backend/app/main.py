@@ -247,6 +247,36 @@ def quant_neural_net(refresh: bool = Query(default=False)) -> dict:
         raise HTTPException(status_code=500, detail=f"Neural Pattern Net error: {exc}")
 
 
+@app.post("/api/quant/neural-net/feedback")
+def quant_neural_net_feedback() -> dict:
+    from .neural_net import adjust_neural_weights_from_feedback
+
+    try:
+        return adjust_neural_weights_from_feedback()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Neural feedback backprop error: {exc}")
+
+
+@app.get("/api/beast")
+def beast_status() -> dict:
+    from .beast_evolution import get_beast_report
+
+    try:
+        return get_beast_report(run_mutations=False)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Beast Evolution error: {exc}")
+
+
+@app.post("/api/beast/evolve")
+def beast_evolve() -> dict:
+    from .beast_evolution import get_beast_report
+
+    try:
+        return get_beast_report(run_mutations=True)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Beast Evolution run error: {exc}")
+
+
 @app.get("/api/llm/status")
 def llm_status_endpoint() -> dict:
     from .llm import llm_status

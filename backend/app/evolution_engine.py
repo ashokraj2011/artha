@@ -407,6 +407,50 @@ def run_evolution_cycle(
     # 6. Execution / Exit Geometry Telemetry
     exit_tel = _evaluate_exit_telemetry(paper_state)
 
+    # 7. PyTorch Neural Price Predictor Feedback Backpropagation
+    try:
+        from .neural_net import adjust_neural_weights_from_feedback
+
+        nn_fb = adjust_neural_weights_from_feedback()
+        if nn_fb.get("last_status") == "weights_promoted":
+            evo["generation"] = int(evo.get("generation") or 1) + 1
+            events.append({
+                "at": _now_iso(),
+                "loop": "Neural Price Net (PyTorch)",
+                "outcome": "promoted",
+                "detail": nn_fb.get("last_reason"),
+            })
+    except Exception as exc:
+        logger.warning("Evolution: neural feedback backprop skipped: %s", exc)
+        nn_fb = {"last_status": "error", "weight_version": 1, "last_reason": str(exc)}
+
+    # 8. Beast Core: Adaptive Execution Policy + Model Darwinism + Episodic Memory
+    try:
+        from .beast_evolution import compute_episodic_memory, compute_model_darwinism, evolve_execution_policy
+
+        exec_pol = evolve_execution_policy(paper_state)
+        darwin = compute_model_darwinism()
+        mem = compute_episodic_memory()
+        if exec_pol.get("status") == "evolved":
+            evo["generation"] = int(evo.get("generation") or 1) + 1
+            events.append({
+                "at": _now_iso(),
+                "loop": "Adaptive Execution Rules",
+                "outcome": "promoted",
+                "detail": exec_pol.get("reason"),
+            })
+        beast_loop = {
+            "status": exec_pol.get("status", "collecting"),
+            "exec_version": exec_pol.get("version", 1),
+            "thriving_models": darwin.get("thriving_count", 0),
+            "muted_models": darwin.get("muted_count", 0),
+            "episodes_indexed": mem.get("episodes_indexed", 0),
+            "reason": exec_pol.get("reason"),
+        }
+    except Exception as exc:
+        logger.warning("Evolution: Beast loop skipped: %s", exc)
+        beast_loop = {"status": "error", "reason": str(exc)}
+
     evo["loops"] = {
         "committee_chair": chair_res,
         "omni_meta": {
@@ -431,6 +475,19 @@ def run_evolution_cycle(
         "layer1_swing_ml": l1_res,
         "parametric_rolling": parametric,
         "exit_geometry": exit_tel,
+        "neural_price_backprop": {
+            "status": nn_fb.get("last_status"),
+            "weight_version": nn_fb.get("weight_version", 1),
+            "updates_applied": nn_fb.get("updates_applied", 0),
+            "total_logged": nn_fb.get("total_logged", 0),
+            "matured_count": nn_fb.get("matured_count", 0),
+            "pending_for_backprop": nn_fb.get("pending_for_backprop", 0),
+            "min_feedback_required": nn_fb.get("min_feedback_required", 25),
+            "live_mae_pct": nn_fb.get("live_mae_pct"),
+            "live_in_band_pct": nn_fb.get("live_in_band_pct"),
+            "reason": nn_fb.get("last_reason"),
+        },
+        "beast_darwinism_exec": beast_loop,
     }
     if events:
         evo["changelog"] = events + list(evo.get("changelog") or [])
@@ -478,6 +535,40 @@ def get_evolution_report() -> dict[str, Any]:
         "top_arm_weight_pct": (rl_rep.get("arms") or [{}])[0].get("weight_pct"),
     }
     loops["exit_geometry"] = exit_tel
+    try:
+        from .neural_net import get_neural_feedback_summary
+
+        nn_fb = get_neural_feedback_summary()
+        loops["neural_price_backprop"] = {
+            "status": nn_fb.get("last_status"),
+            "weight_version": nn_fb.get("weight_version", 1),
+            "updates_applied": nn_fb.get("updates_applied", 0),
+            "total_logged": nn_fb.get("total_logged", 0),
+            "matured_count": nn_fb.get("matured_count", 0),
+            "pending_for_backprop": nn_fb.get("pending_for_backprop", 0),
+            "min_feedback_required": nn_fb.get("min_feedback_required", 25),
+            "live_mae_pct": nn_fb.get("live_mae_pct"),
+            "live_in_band_pct": nn_fb.get("live_in_band_pct"),
+            "reason": nn_fb.get("last_reason"),
+        }
+    except Exception:
+        pass
+    try:
+        from .beast_evolution import compute_episodic_memory, compute_model_darwinism, get_execution_policy
+
+        ep = get_execution_policy()
+        dw = compute_model_darwinism()
+        mm = compute_episodic_memory()
+        loops["beast_darwinism_exec"] = {
+            "status": ep.get("status", "collecting"),
+            "exec_version": ep.get("version", 1),
+            "thriving_models": dw.get("thriving_count", 0),
+            "muted_models": dw.get("muted_count", 0),
+            "episodes_indexed": mm.get("episodes_indexed", 0),
+            "reason": ep.get("reason"),
+        }
+    except Exception:
+        pass
 
     active_count = sum(
         1
@@ -488,7 +579,7 @@ def get_evolution_report() -> dict[str, Any]:
     return {
         "generation": int(evo.get("generation") or 1),
         "loops_active": active_count,
-        "loops_total": 6,
+        "loops_total": 8,
         "last_run_at": evo.get("last_run_at"),
         "loops": loops,
         "changelog": (evo.get("changelog") or [])[:15],

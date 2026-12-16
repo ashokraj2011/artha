@@ -2313,6 +2313,47 @@ export interface StockXrayData {
   }
 }
 
+export interface NeuralFeedbackSummary {
+  weight_version: number
+  updates_applied: number
+  updates_rejected: number
+  last_status: string
+  last_reason: string
+  last_checked_at: string | null
+  last_promoted_at: string | null
+  total_logged: number
+  logged_days: number
+  matured_count: number
+  pending_for_backprop: number
+  min_feedback_required: number
+  live_mae_pct: number | null
+  live_in_band_pct: number | null
+  live_direction_hit_pct: number | null
+  recent_graded: Array<{
+    pred_date: string
+    symbol: string
+    start_price: number
+    pred_low: number
+    pred_mid: number
+    pred_high: number
+    pred_mid_pct: number
+    actual_date: string
+    actual_price: number
+    actual_ret_pct: number
+    abs_err_pct: number
+    in_band: boolean
+  }>
+  history: Array<{
+    at: string
+    outcome: string
+    version: number
+    feedback_rows: number
+    champ_pinball: number
+    chall_pinball: number
+    reason: string
+  }>
+}
+
 export interface NeuralPatternStock {
   symbol: string
   name: string
@@ -2322,6 +2363,12 @@ export interface NeuralPatternStock {
   price: number
   neural_win_prob_pct: number
   expected_10d_pct: number
+  pred_5d_low?: number
+  pred_5d_mid?: number
+  pred_5d_high?: number
+  pred_5d_low_pct?: number
+  pred_5d_mid_pct?: number
+  pred_5d_high_pct?: number
   signal: string
   pattern: string
   attention_focus: string
@@ -2340,10 +2387,12 @@ export interface NeuralPatternData {
     parameters: number
     input_shape: string
     horizon_days: number
+    price_horizon_days?: number
     target: string
     best_epoch: number
     prod_epoch: number
     weights_saved: boolean
+    weight_version?: number
   }
   oos_validation: {
     train_sequences: number
@@ -2359,8 +2408,11 @@ export interface NeuralPatternData {
     decile_spread_pct: number
     top_decile_hit_pct: number
     base_hit_rate_pct: number
+    oos_price_mae_5d_pct?: number
+    oos_band_coverage_5d_pct?: number
     honest_verdict: string
   }
+  feedback?: NeuralFeedbackSummary
   stocks_scored: number
   pattern_counts: Record<string, number>
   top_buys: NeuralPatternStock[]
@@ -2546,8 +2598,99 @@ export interface EvolutionReport {
       min_required: number
       suggestion: string
     }
+    neural_price_backprop?: {
+      status: string
+      weight_version: number
+      updates_applied: number
+      total_logged: number
+      matured_count: number
+      pending_for_backprop: number
+      min_feedback_required: number
+      live_mae_pct: number | null
+      live_in_band_pct: number | null
+      reason: string
+    }
+    beast_darwinism_exec?: {
+      status: string
+      exec_version: number
+      thriving_models: number
+      muted_models: number
+      episodes_indexed: number
+      reason: string
+    }
   }
   changelog: Array<{ at: string; loop: string; outcome: string; detail: string }>
+}
+
+export interface BeastEpisodicTwin {
+  date: string
+  similarity_pct: number
+  regime: string
+  vix: number
+  nifty_fwd_5d_pct: number
+  nifty_fwd_10d_pct: number
+  top_winner_10d: string
+  top_loser_10d: string
+}
+
+export interface BeastEpisodicMemory {
+  ready: boolean
+  reason?: string
+  episodes_indexed?: number
+  today_date?: string
+  today_regime?: string
+  avg_nifty_5d_pct?: number
+  avg_nifty_10d_pct?: number
+  positive_10d_rate_pct?: number
+  favored_sectors?: Array<{ id: string; name: string; avg_10d_pct: number }>
+  lagging_sectors?: Array<{ id: string; name: string; avg_10d_pct: number }>
+  twins?: BeastEpisodicTwin[]
+  summary?: string
+}
+
+export interface BeastDarwinismModel {
+  id: string
+  name: string
+  fitness: number
+  status: string
+  trust_multiplier: number
+  rl_weight_pct: number
+  live_return_pct: number
+  alpha_vs_nifty_pct: number
+  closed_trades: number
+  sig_5d_avg_pct: number | null
+  sig_5d_hit_pct: number | null
+  oos_note: string
+}
+
+export interface BeastExecutionPolicy {
+  version: number
+  stop_atr_mult: number
+  target_rr: number
+  default_max_hold: number
+  gap_chase_threshold_pct: number
+  last_evolved_at: string | null
+  status: string
+  closed_trades?: number
+  min_required?: number
+  reason: string
+}
+
+export interface BeastReport {
+  updated_at: string
+  beast_iq: number
+  generation: number
+  loops_active: number
+  loops_total: number
+  episodic_memory: BeastEpisodicMemory
+  darwinism: {
+    models_tracked: number
+    thriving_count: number
+    muted_count: number
+    models: BeastDarwinismModel[]
+    trust_map: Record<string, number>
+  }
+  execution_policy: BeastExecutionPolicy
 }
 
 export interface PaperDashboardData {
@@ -2583,6 +2726,7 @@ export interface PaperDashboardData {
   feedback: ModelFeedbackReport
   rl_bandit?: RlBanditReport | null
   evolution?: EvolutionReport | null
+  beast?: BeastReport | null
 }
 
 export interface EchoStockRow {
