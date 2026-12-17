@@ -2316,6 +2316,136 @@ export interface LiveShockRadarData {
   shocks: LiveShockItem[]
 }
 
+export interface MfScanJob {
+  job_id: string
+  status: 'running' | 'completed' | 'failed'
+  started_at: string
+  finished_at: string | null
+  total: number
+  completed: number
+  fetched_live: number
+  cached_reused: number
+  errors: number
+  message: string
+}
+
+export interface MfRadarStockRow {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  pnl_pct: number | null
+  cur_val_inr: number | null
+  price: number | null
+  latest_quarter: string
+  mf_total_pct: number
+  mf_qoq_chg: number
+  active_mf_total_pct: number
+  active_mf_qoq_chg: number
+  houses_count: number
+  buying_count: number
+  selling_count: number
+  fresh_entry_count: number
+  active_fresh_entry_count: number
+  exit_count: number
+  verdict: string | null
+  composite: number | null
+  omni_win_prob_pct: number | null
+  new_entrants: Array<{ amc: string; curr_pct: number; is_active: boolean; scheme: string }>
+  top_buyers: Array<{ amc: string; prev_pct: number; curr_pct: number; chg: number; is_new: boolean }>
+  top_sellers: Array<{ amc: string; prev_pct: number; curr_pct: number; chg: number; is_exit: boolean }>
+}
+
+export interface MfAmcMove {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  price: number | null
+  verdict: string | null
+  omni_win_prob_pct: number | null
+  prev_pct: number
+  curr_pct: number
+  chg: number
+  is_active_equity: boolean
+  top_scheme: string
+  quarter: string
+}
+
+export interface MfAmcSummary {
+  amc: string
+  stocks_held: number
+  new_count: number
+  active_new_count: number
+  increased_count: number
+  decreased_count: number
+  exits_count: number
+  owned_overlap_count: number
+  new_entries: MfAmcMove[]
+  increased: MfAmcMove[]
+  decreased: MfAmcMove[]
+  exits: MfAmcMove[]
+}
+
+export interface MfRadarData {
+  updated_at: string
+  stocks_indexed: number
+  stocks_with_mf: number
+  portfolio_total: number
+  portfolio_scheme_covered: number
+  fresh_entry_stocks_count: number
+  active_fresh_entry_stocks_count: number
+  amc_count: number
+  fresh_entries: MfRadarStockRow[]
+  top_accumulations: MfRadarStockRow[]
+  top_exits: MfRadarStockRow[]
+  portfolio_buying: MfRadarStockRow[]
+  portfolio_selling: MfRadarStockRow[]
+  amcs: MfAmcSummary[]
+  monthly_news: Array<{ title: string; source: string; url: string; date: string }>
+  scan_job?: MfScanJob | null
+}
+
+export interface MfStockDetailData {
+  symbol: string
+  name: string
+  found: boolean
+  error?: string
+  latest_quarter: string
+  prev_quarter: string
+  mf_total_pct: number
+  mf_qoq_chg: number
+  active_mf_total_pct: number
+  active_mf_qoq_chg: number
+  houses_count: number
+  fresh_entry_count: number
+  active_fresh_entry_count: number
+  exit_count: number
+  houses: Array<{
+    amc: string
+    prev_pct: number
+    curr_pct: number
+    chg: number
+    is_new: boolean
+    is_exit: boolean
+    is_active_equity: boolean
+    is_active_new: boolean
+    action: string
+    top_scheme: string
+    scheme_count: number
+  }>
+  schemes: Array<{
+    amc: string
+    scheme: string
+    is_passive_or_arb: boolean
+    prev_pct: number
+    curr_pct: number
+    chg: number
+    is_new: boolean
+    is_exit: boolean
+  }>
+}
+
 export interface StockXrayData {
   found: boolean
   symbol: string

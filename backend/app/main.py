@@ -910,3 +910,40 @@ def stock_shock_why_endpoint(symbol: str) -> dict:
     from .shock_radar import investigate_stock_shock
 
     return investigate_stock_shock(symbol)
+
+
+# ---------------------------------------------------------------------------
+# Mutual Fund Holdings & Fresh-Buy Radar ("Who Is Buying What New?")
+# ---------------------------------------------------------------------------
+
+@app.get("/api/mf-radar")
+def mf_radar_dashboard_endpoint() -> dict:
+    from .mf_radar import get_mf_radar_dashboard, mf_radar_manager
+
+    data = get_mf_radar_dashboard(include_news=True)
+    data["scan_job"] = mf_radar_manager.latest_job()
+    return data
+
+
+@app.post("/api/mf-radar/scan")
+def mf_radar_start_scan_endpoint(force: bool = Query(default=False)) -> dict:
+    from .mf_radar import mf_radar_manager
+
+    return mf_radar_manager.start_scan(force_refresh=force)
+
+
+@app.get("/api/mf-radar/job/{job_id}")
+def mf_radar_job_endpoint(job_id: str) -> dict:
+    from .mf_radar import mf_radar_manager
+
+    j = mf_radar_manager.get_job(job_id)
+    if not j:
+        raise HTTPException(status_code=404, detail="MF scan job not found")
+    return j
+
+
+@app.get("/api/mf-radar/stock/{symbol}")
+def mf_radar_stock_endpoint(symbol: str, refresh: bool = Query(default=False)) -> dict:
+    from .mf_radar import fetch_stock_mf_holdings
+
+    return fetch_stock_mf_holdings(symbol, force_refresh=refresh)

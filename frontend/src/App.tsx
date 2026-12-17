@@ -17,6 +17,7 @@ import {
   Gavel,
   Goal,
   HeartPulse,
+  Landmark,
   Layers,
   LayoutGrid,
   LineChart,
@@ -75,6 +76,7 @@ import { PaperTradingPanel } from './components/PaperTradingPanel'
 import { CommitteePanel } from './components/CommitteePanel'
 import { ArthaAtlasPanel } from './components/ArthaAtlasPanel'
 import { LivingExchangePanel } from './components/LivingExchangePanel'
+import { MfRadarPanel } from './components/MfRadarPanel'
 import { BehaviourCoachPanel } from './components/BehaviourCoachPanel'
 import { GoalTrackerPanel } from './components/GoalTrackerPanel'
 import { PortfolioSection } from './components/PortfolioSection'
@@ -114,7 +116,7 @@ import type {
   ZerodhaStatus,
 } from './types'
 
-type PageViewMode = 'atlas' | 'living' | 'brief' | 'omni' | 'both' | 'master' | 'venn' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner' | 'paper' | 'committee' | 'coach' | 'goal'
+type PageViewMode = 'atlas' | 'living' | 'brief' | 'omni' | 'both' | 'master' | 'venn' | 'mfradar' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner' | 'paper' | 'committee' | 'coach' | 'goal'
 
 export default function App() {
   const [viewMode, setViewMode] = useState<PageViewMode>('atlas')
@@ -864,6 +866,7 @@ export default function App() {
                 ['both', 'All in One Page', LayoutGrid, 'border-slate-500/45 bg-slate-700/40 text-white'],
                 ['master', 'Master Rank', Trophy, 'border-amber-400/45 bg-amber-500/20 text-amber-200'],
                 ['venn', 'Venn & Smart Money', CircleDot, 'border-yellow-400/45 bg-yellow-500/20 text-yellow-200'],
+                ['mfradar', 'MF Radar', Landmark, 'border-amber-400/55 bg-gradient-to-r from-amber-500/25 to-emerald-500/20 text-amber-100'],
                 ['darkhorses', 'Dark Horses', Eye, 'border-fuchsia-400/45 bg-fuchsia-500/20 text-fuchsia-200'],
                 ['sell', 'Sell & Rotate', ArrowDownUp, 'border-rose-400/45 bg-rose-500/20 text-rose-200'],
                 ['cfa', 'CFA Risk', Scale, 'border-cyan-400/45 bg-cyan-500/20 text-cyan-200'],
@@ -914,6 +917,11 @@ export default function App() {
         {/* LIVING EXCHANGE: ANIMATED NSE CIRCULATORY ORGANISM + 1Y PLAYABLE TIMELINE */}
         {viewMode === 'living' && (
           <LivingExchangePanel onSelectStock={(sym) => setSelectedSymbol(sym)} />
+        )}
+
+        {/* MUTUAL FUND HOLDINGS & FRESH-BUY RADAR */}
+        {viewMode === 'mfradar' && (
+          <MfRadarPanel onSelectStock={(sym) => setSelectedSymbol(sym)} />
         )}
 
         {/* TODAY'S 60-SECOND ACTION BRIEF */}

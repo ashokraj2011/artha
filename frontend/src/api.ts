@@ -624,3 +624,27 @@ export async function fetchWhyMoving(symbol: string): Promise<import('./types').
   if (!res.ok) throw new Error(`Failed to investigate why ${symbol} is moving`)
   return res.json()
 }
+
+export async function fetchMfRadar(): Promise<import('./types').MfRadarData> {
+  const res = await fetch(`${API_BASE}/mf-radar`)
+  if (!res.ok) throw new Error('Failed to load Mutual Fund Radar')
+  return res.json()
+}
+
+export async function startMfRadarScan(force = false): Promise<import('./types').MfScanJob> {
+  const res = await fetch(`${API_BASE}/mf-radar/scan?force=${force}`, { method: 'POST' })
+  if (!res.ok) throw new Error('Failed to start Mutual Fund scan')
+  return res.json()
+}
+
+export async function fetchMfRadarJob(jobId: string): Promise<import('./types').MfScanJob> {
+  const res = await fetch(`${API_BASE}/mf-radar/job/${encodeURIComponent(jobId)}`)
+  if (!res.ok) throw new Error('Failed to check MF scan job')
+  return res.json()
+}
+
+export async function fetchStockMfDetail(symbol: string, refresh = false): Promise<import('./types').MfStockDetailData> {
+  const res = await fetch(`${API_BASE}/mf-radar/stock/${encodeURIComponent(symbol)}${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error(`Failed to fetch MF holdings for ${symbol}`)
+  return res.json()
+}
