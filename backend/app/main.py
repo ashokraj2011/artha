@@ -947,3 +947,21 @@ def mf_radar_stock_endpoint(symbol: str, refresh: bool = Query(default=False)) -
     from .mf_radar import fetch_stock_mf_holdings
 
     return fetch_stock_mf_holdings(symbol, force_refresh=refresh)
+
+
+# ---------------------------------------------------------------------------
+# Genetic Algorithm Strategy Evolver (Loop #9 + Bot #12 `ga_alpha`)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/quant/genetic")
+def genetic_alpha_endpoint(refresh: bool = Query(default=False)) -> dict:
+    from .genetic_algo import run_genetic_evolution
+
+    return run_genetic_evolution(force_refresh=refresh)
+
+
+@app.post("/api/quant/genetic/evolve")
+def genetic_alpha_evolve_endpoint() -> dict:
+    from .genetic_algo import run_genetic_evolution
+
+    return run_genetic_evolution(force_refresh=True)

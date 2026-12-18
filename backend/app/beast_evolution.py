@@ -227,6 +227,7 @@ def compute_model_darwinism() -> dict[str, Any]:
         pass
     vp = get_portfolio_state("volume_pulse_3d_v1") or {}
     nn = get_portfolio_state("neural_pattern_v1") or {}
+    ga = get_portfolio_state("genetic_alpha_v1") or {}
 
     bench_curve = (paper.get("benchmark") or {}).get("equity_curve") or []
     bench_ret = round(((float(bench_curve[-1]["equity"]) / 1_000_000.0) - 1.0) * 100.0, 2) if bench_curve else 0.0
@@ -234,9 +235,11 @@ def compute_model_darwinism() -> dict[str, Any]:
     ledger = paper.get("ledger") or []
 
     # Map known OOS validation scores for instant baseline fitness even in week 1
+    ga_oos = ga.get("oos_validation") or {}
     oos_baselines = {
         "vol_pulse_3d": {"oos_metric": f"IC {((vp.get('oos_validation') or {}).get('oos_spearman_ic') or 0):+.3f} · AUC {((vp.get('oos_validation') or {}).get('oos_auc_up_1_5') or 0)}", "oos_ok": float((vp.get("oos_validation") or {}).get("oos_auc_up_1_5") or 0) >= 0.525},
         "neural_cnn": {"oos_metric": f"5D Band {((nn.get('oos_validation') or {}).get('oos_band_coverage_5d_pct') or 0)}% · AUC {((nn.get('oos_validation') or {}).get('oos_auc') or 0)}", "oos_ok": float((nn.get("oos_validation") or {}).get("oos_auc") or 0) >= 0.525},
+        "ga_alpha": {"oos_metric": f"OOS Sharpe {ga_oos.get('sharpe', 0)} · Alpha {float(ga_oos.get('alpha_vs_nifty_pct') or 0):+.1f}%", "oos_ok": bool(ga_oos.get("oos_edge_verified"))},
     }
 
     rows: list[dict[str, Any]] = []

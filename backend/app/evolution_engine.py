@@ -451,6 +451,37 @@ def run_evolution_cycle(
         logger.warning("Evolution: Beast loop skipped: %s", exc)
         beast_loop = {"status": "error", "reason": str(exc)}
 
+    # 9. Genetic Algorithm Strategy Evolution (12-Gene DNA, Champion-vs-Challenger OOS Gate)
+    try:
+        from .genetic_algo import GA_CACHE_KEY, run_genetic_evolution
+
+        ga_cached = get_portfolio_state(GA_CACHE_KEY)
+        if not isinstance(ga_cached, dict) or not ga_cached.get("updated_at"):
+            ga_rep = run_genetic_evolution(force_refresh=True)
+        else:
+            ga_rep = ga_cached
+        ga_oos = ga_rep.get("oos_validation") or {}
+        if ga_rep.get("promoted_this_run") and trigger == "beast_check":
+            evo["generation"] = int(evo.get("generation") or 1) + 1
+            events.append({
+                "at": _now_iso(),
+                "loop": "Genetic Algorithm DNA",
+                "outcome": "promoted",
+                "detail": ga_rep.get("gate_reason"),
+            })
+        ga_loop = {
+            "status": "verified" if ga_oos.get("oos_edge_verified") else "evolving",
+            "champion_version": ga_rep.get("champion_version", 1),
+            "evolutions_total": ga_rep.get("evolutions_total", 1),
+            "oos_sharpe": ga_oos.get("sharpe"),
+            "oos_alpha_pct": ga_oos.get("alpha_vs_nifty_pct"),
+            "oos_win_rate_pct": ga_oos.get("win_rate_pct"),
+            "reason": ga_rep.get("gate_reason") or "12-gene DNA evolved via Purged Walk-Forward OOS gate.",
+        }
+    except Exception as exc:
+        logger.warning("Evolution: Genetic Algorithm loop skipped: %s", exc)
+        ga_loop = {"status": "error", "reason": str(exc)}
+
     evo["loops"] = {
         "committee_chair": chair_res,
         "omni_meta": {
@@ -488,6 +519,7 @@ def run_evolution_cycle(
             "reason": nn_fb.get("last_reason"),
         },
         "beast_darwinism_exec": beast_loop,
+        "genetic_evolution": ga_loop,
     }
     if events:
         evo["changelog"] = events + list(evo.get("changelog") or [])
@@ -569,6 +601,21 @@ def get_evolution_report() -> dict[str, Any]:
         }
     except Exception:
         pass
+    try:
+        ga_cached = get_portfolio_state("genetic_alpha_v1") or {}
+        ga_oos = ga_cached.get("oos_validation") or {}
+        if ga_cached:
+            loops["genetic_evolution"] = {
+                "status": "verified" if ga_oos.get("oos_edge_verified") else "evolving",
+                "champion_version": ga_cached.get("champion_version", 1),
+                "evolutions_total": ga_cached.get("evolutions_total", 1),
+                "oos_sharpe": ga_oos.get("sharpe"),
+                "oos_alpha_pct": ga_oos.get("alpha_vs_nifty_pct"),
+                "oos_win_rate_pct": ga_oos.get("win_rate_pct"),
+                "reason": ga_cached.get("gate_reason") or "12-gene Apex Genome active.",
+            }
+    except Exception:
+        pass
 
     active_count = sum(
         1
@@ -579,7 +626,7 @@ def get_evolution_report() -> dict[str, Any]:
     return {
         "generation": int(evo.get("generation") or 1),
         "loops_active": active_count,
-        "loops_total": 8,
+        "loops_total": 9,
         "last_run_at": evo.get("last_run_at"),
         "loops": loops,
         "changelog": (evo.get("changelog") or [])[:15],

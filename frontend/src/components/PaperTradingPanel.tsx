@@ -35,6 +35,7 @@ const STRAT_COLORS: Record<string, string> = {
   rl_bandit: '#facc15',
   vol_pulse_3d: '#f43f5e',
   neural_cnn: '#e879f9',
+  ga_alpha: '#10b981',
   benchmark: '#94a3b8',
 }
 
@@ -728,6 +729,22 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
                   {evo.loops.beast_darwinism_exec.episodes_indexed} episodes · {evo.loops.beast_darwinism_exec.thriving_models} thriving · {evo.loops.beast_darwinism_exec.muted_models} muted
                 </div>
                 <p className="mt-1 text-[10px] text-slate-400">{evo.loops.beast_darwinism_exec.reason}</p>
+              </div>
+            )}
+
+            {/* Loop 9: Genetic Algorithm Strategy DNA */}
+            {evo.loops.genetic_evolution && (
+              <div className="rounded-xl border border-lime-500/35 bg-lime-950/20 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-lime-200">9. Genetic Algorithm DNA</span>
+                  <span className="rounded bg-lime-500/20 px-1.5 py-0.5 font-mono-num text-[10px] text-lime-200">
+                    Apex v{evo.loops.genetic_evolution.champion_version}
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono-num text-xs text-white">
+                  OOS Sharpe {evo.loops.genetic_evolution.oos_sharpe ?? '—'} · α {evo.loops.genetic_evolution.oos_alpha_pct !== null && evo.loops.genetic_evolution.oos_alpha_pct !== undefined ? `${evo.loops.genetic_evolution.oos_alpha_pct >= 0 ? '+' : ''}${evo.loops.genetic_evolution.oos_alpha_pct}%` : '—'}
+                </div>
+                <p className="mt-1 text-[10px] text-slate-400">{evo.loops.genetic_evolution.reason}</p>
               </div>
             )}
           </div>

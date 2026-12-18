@@ -648,3 +648,15 @@ export async function fetchStockMfDetail(symbol: string, refresh = false): Promi
   if (!res.ok) throw new Error(`Failed to fetch MF holdings for ${symbol}`)
   return res.json()
 }
+
+export async function fetchGeneticAlpha(refresh = false): Promise<import('./types').GeneticAlphaData> {
+  const res = await fetch(`${API_BASE}/quant/genetic${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to load Genetic Algorithm Lab')
+  return res.json()
+}
+
+export async function evolveGeneticChallenger(): Promise<import('./types').GeneticAlphaData> {
+  const res = await fetch(`${API_BASE}/quant/genetic/evolve`, { method: 'POST' })
+  if (!res.ok) throw new Error('Failed to run Genetic Algorithm evolution')
+  return res.json()
+}

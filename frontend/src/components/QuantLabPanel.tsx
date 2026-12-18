@@ -7,6 +7,7 @@ import {
   Briefcase,
   Calculator,
   CheckCircle2,
+  Dna,
   GitBranch,
   GitCompare,
   Globe2,
@@ -29,6 +30,7 @@ import { GlobalEchoPanel } from './GlobalEchoPanel'
 import { SdeLabPanel } from './SdeLabPanel'
 import { VolumePulsePanel } from './VolumePulsePanel'
 import { NeuralPatternPanel } from './NeuralPatternPanel'
+import { GeneticAlgoPanel } from './GeneticAlgoPanel'
 
 interface QuantLabPanelProps {
   data: PortfolioQuantLabData | null
@@ -40,7 +42,7 @@ interface QuantLabPanelProps {
   onSelectStock: (symbol: string) => void
 }
 
-type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag' | 'echo' | 'sde' | 'vol3d' | 'neural'
+type QuantScope = 'nifty100' | 'portfolio' | 'fluid' | 'leadlag' | 'echo' | 'sde' | 'vol3d' | 'neural' | 'genetic'
 type StockQuickFilter = 'all' | 'squeeze' | 'high_psr' | 'trending' | 'mean_rev'
 type SortKey = 'quant_score' | 'capped_alloc_pct' | 'psr_pct' | 'sharpe_ann' | 'garch_vol_pct' | 'vol_drag_pct' | 'slip_5l_bps'
 
@@ -258,9 +260,20 @@ export function QuantLabPanel({
                 <Sparkles className="h-3.5 w-3.5" />
                 Neural 1D-CNN
               </button>
+              <button
+                onClick={() => setScope('genetic')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  scope === 'genetic'
+                    ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Dna className="h-3.5 w-3.5" />
+                Genetic Lab (GA)
+              </button>
             </div>
 
-            {scope !== 'fluid' && scope !== 'leadlag' && scope !== 'echo' && scope !== 'sde' && scope !== 'vol3d' && scope !== 'neural' && (
+            {scope !== 'fluid' && scope !== 'leadlag' && scope !== 'echo' && scope !== 'sde' && scope !== 'vol3d' && scope !== 'neural' && scope !== 'genetic' && (
               <button
                 onClick={() => (scope === 'nifty100' ? onRefreshNifty100() : onRefreshPortfolio())}
                 disabled={scope === 'nifty100' ? loadingNifty100 : loading}
@@ -349,6 +362,7 @@ export function QuantLabPanel({
       {scope === 'sde' && <SdeLabPanel onSelectStock={onSelectStock} />}
       {scope === 'vol3d' && <VolumePulsePanel onSelectStock={onSelectStock} />}
       {scope === 'neural' && <NeuralPatternPanel onSelectStock={onSelectStock} />}
+      {scope === 'genetic' && <GeneticAlgoPanel onSelectStock={onSelectStock} />}
 
       {/* ===================================================================== */}
       {/* VIEW A: FULL NIFTY 100 MARKET QUANT LAB (100 STOCKS)                  */}

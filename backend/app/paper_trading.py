@@ -113,6 +113,11 @@ STRATEGY_DEFS: list[dict[str, str]] = [
         "name": "Neural Pattern Net (1D-CNN)",
         "description": "PyTorch Multi-Scale 1D-CNN + Temporal Attention reading raw 30-day × 8-channel candlestick, volume & relative-strength shapes; 10-session holds.",
     },
+    {
+        "id": "ga_alpha",
+        "name": "Genetic Alpha (GA DNA)",
+        "description": "12-gene evolutionary strategy chromosome bred across 35 generations (Elitism, Crossover, Mutation) with Purged Walk-Forward OOS gate; uses its own evolved ATR stop, R/R target & hold window.",
+    },
 ]
 STRATEGY_IDS = [d["id"] for d in STRATEGY_DEFS]
 
@@ -593,7 +598,27 @@ def _build_candidates(signal_date: Optional[str] = None) -> tuple[dict[str, list
     except Exception as exc:
         logger.warning("Paper trading: Neural Pattern Net failed: %s", exc)
 
-    # 11. RL Contextual Bandit Meta-Allocator (LinUCB over all base arms)
+    # 11. Genetic Algorithm Evolved Apex Genome (Bot #12, evolved ATR stop/target/hold DNA)
+    try:
+        from .genetic_algo import run_genetic_evolution
+
+        ga_res = run_genetic_evolution(force_refresh=False)
+        for s in ga_res.get("stocks") or []:
+            if s.get("signal") in ("GA Strong Buy", "GA Buy"):
+                drv = ", ".join(s.get("top_drivers") or [])
+                cands["ga_alpha"].append(_candidate(
+                    s["symbol"], s["price"],
+                    float(s["ga_score"]),
+                    s.get("stop_loss"), s.get("target_price"),
+                    f"GA Genome v{ga_res.get('champion_version', 1)} ({s['ga_score']:.0f}/100 · {s['signal']}) · {drv}",
+                    s.get("sector", ""),
+                    max_hold=int(s.get("max_hold_days") or 12),
+                ))
+        cands["ga_alpha"].sort(key=lambda c: c["score"], reverse=True)
+    except Exception as exc:
+        logger.warning("Paper trading: Genetic Alpha failed: %s", exc)
+
+    # 12. RL Contextual Bandit Meta-Allocator (LinUCB over all base arms)
     try:
         s_date = signal_date or _signal_session_date()
         rl_cands, rl_meta = build_bandit_candidates(cands, s_date, fluid_data=fluid, global_echo_data=echo_data)

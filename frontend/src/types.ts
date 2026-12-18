@@ -2406,6 +2406,86 @@ export interface MfRadarData {
   scan_job?: MfScanJob | null
 }
 
+export interface GeneticGeneItem {
+  key: string
+  label: string
+  group: string
+  value: number
+  unit: string
+  lo: number
+  hi: number
+  norm_pct: number
+}
+
+export interface GeneticGenerationPoint {
+  gen: number
+  best_fitness: number
+  median_fitness: number
+  best_sharpe: number
+  best_alpha_pct: number
+  diversity: number
+}
+
+export interface GeneticStockRow {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  as_of: string
+  price: number
+  ga_score: number
+  rsi14: number
+  passes_rsi_gate: boolean
+  signal: string
+  stop_loss: number
+  target_price: number
+  max_hold_days: number
+  expected_rr: number
+  top_drivers: string[]
+}
+
+export interface GeneticStatsBlock {
+  fitness: number
+  total_return_pct: number
+  benchmark_return_pct: number
+  alpha_vs_nifty_pct: number
+  sharpe: number
+  max_drawdown_pct: number
+  win_rate_pct: number
+  profit_factor: number
+  trades: number
+  avg_trade_pct: number
+}
+
+export interface GeneticAlphaData {
+  updated_at: string
+  elapsed_seconds: number
+  champion_version: number
+  evolutions_total: number
+  promoted_this_run: boolean
+  gate_reason: string
+  config: {
+    generations: number
+    population_size: number
+    organisms_evaluated: number
+    stocks_modeled: number
+    cost_round_trip_pct: number
+    purge_sessions: number
+    train_range: string
+    oos_range: string
+  }
+  train_stats: GeneticStatsBlock
+  oos_validation: GeneticStatsBlock & {
+    oos_edge_verified: boolean
+    honest_verdict: string
+  }
+  apex_genome: GeneticGeneItem[]
+  generation_history: GeneticGenerationPoint[]
+  top_buys: GeneticStockRow[]
+  holdings_ga: GeneticStockRow[]
+  stocks: GeneticStockRow[]
+}
+
 export interface MfStockDetailData {
   symbol: string
   name: string
@@ -2824,6 +2904,15 @@ export interface EvolutionReport {
       thriving_models: number
       muted_models: number
       episodes_indexed: number
+      reason: string
+    }
+    genetic_evolution?: {
+      status: string
+      champion_version: number
+      evolutions_total: number
+      oos_sharpe: number | null
+      oos_alpha_pct: number | null
+      oos_win_rate_pct: number | null
       reason: string
     }
   }
