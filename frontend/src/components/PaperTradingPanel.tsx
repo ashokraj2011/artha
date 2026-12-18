@@ -193,6 +193,75 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
   const pending = (data?.pending ?? []).filter((p) => stratFilter === 'ALL' || p.strategy === stratFilter)
   const closed = (data?.closed_recent ?? []).filter((p) => stratFilter === 'ALL' || p.strategy === stratFilter)
 
+  // Group queued proposals & open holdings across ALL bots so user sees consensus at 1 glance
+  const consensusQueued = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        symbol: string
+        ref_price: number
+        stop_loss: number
+        target: number
+        signal_date: string
+        bots: Array<{ id: string; name: string }>
+      }
+    >()
+    ;(data?.pending ?? []).forEach((o) => {
+      const ex = map.get(o.symbol)
+      if (!ex) {
+        map.set(o.symbol, {
+          symbol: o.symbol,
+          ref_price: o.ref_price,
+          stop_loss: o.stop_loss,
+          target: o.target,
+          signal_date: o.signal_date,
+          bots: [{ id: o.strategy, name: o.strategy_name }],
+        })
+      } else if (!ex.bots.some((b) => b.id === o.strategy)) {
+        ex.bots.push({ id: o.strategy, name: o.strategy_name })
+      }
+    })
+    return Array.from(map.values()).sort((a, b) => b.bots.length - a.bots.length || a.symbol.localeCompare(b.symbol))
+  }, [data?.pending])
+
+  const consensusOpen = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        symbol: string
+        entry_price: number
+        last_price: number
+        stop_loss: number
+        target: number
+        avg_pct: number
+        pcts: number[]
+        bots: Array<{ id: string; name: string }>
+      }
+    >()
+    ;(data?.positions ?? []).forEach((p) => {
+      const ex = map.get(p.symbol)
+      if (!ex) {
+        map.set(p.symbol, {
+          symbol: p.symbol,
+          entry_price: p.entry_price,
+          last_price: p.last_price,
+          stop_loss: p.stop_loss,
+          target: p.target,
+          avg_pct: p.unrealized_pct,
+          pcts: [p.unrealized_pct],
+          bots: [{ id: p.strategy, name: p.strategy_name }],
+        })
+      } else {
+        if (!ex.bots.some((b) => b.id === p.strategy)) {
+          ex.bots.push({ id: p.strategy, name: p.strategy_name })
+        }
+        ex.pcts.push(p.unrealized_pct)
+        ex.avg_pct = ex.pcts.reduce((acc, v) => acc + v, 0) / ex.pcts.length
+      }
+    })
+    return Array.from(map.values()).sort((a, b) => b.bots.length - a.bots.length || b.avg_pct - a.avg_pct)
+  }, [data?.positions])
+
   if (loading && !data) {
     return (
       <div className="rounded-2xl border border-lime-500/30 bg-[#0C1324] p-10 text-center">
@@ -309,6 +378,140 @@ export function PaperTradingPanel({ onSelectStock }: PaperTradingPanelProps) {
         {sched?.error && (
           <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs text-rose-300">Last cycle error: {sched.error}</div>
         )}
+      </div>
+
+      {/* CROSS-BOT CONSENSUS RADAR (GROUPED BY STOCK — WHAT ALL 12 BOTS ARE PROPOSING & HOLDING) */}
+      <div className="rounded-2xl border border-cyan-500/30 bg-gradient-to-br from-[#081724] via-[#0C1324] to-[#0A1120] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-extrabold text-white">
+              <Target className="h-4 w-4 text-cyan-300" /> Cross-Bot Trade Consensus · What All {strategies.length || 12} Bots Are Buying &amp; Holding
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Grouped by stock so you don&apos;t have to scan {data.positions?.length ?? 0} rows — click any stock for its chart or click any bot pill to filter Paper Book below.
+            </p>
+          </div>
+          {stratFilter !== 'ALL' && (
+            <button
+              onClick={() => setStratFilter('ALL')}
+              className="rounded-lg border border-lime-500/40 bg-lime-500/15 px-2.5 py-1 text-[11px] font-bold text-lime-200"
+            >
+              Clear Filter ({strategies.find((s) => s.id === stratFilter)?.name})
+            </button>
+          )}
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {/* Left: Queued Proposed New Buys */}
+          <div className="rounded-xl border border-emerald-500/25 bg-slate-950/65 p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                Proposed New Buys · Next Open ({consensusQueued.length} stocks)
+              </span>
+              <button
+                onClick={() => setTradeTab('pending')}
+                className="text-[10px] font-semibold text-cyan-300 hover:underline"
+              >
+                View full queue ↓
+              </button>
+            </div>
+            <div className="mt-2.5 space-y-2">
+              {consensusQueued.slice(0, 8).map((item) => (
+                <div key={item.symbol} className="rounded-lg border border-slate-800 bg-slate-900/60 p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <button onClick={() => onSelectStock(item.symbol)} className="text-xs font-black text-white hover:text-emerald-300">
+                        {item.symbol}
+                      </button>
+                      <span className="rounded-full border border-emerald-400/45 bg-emerald-500/20 px-2 py-0.5 font-mono-num text-[10px] font-black text-emerald-200">
+                        {item.bots.length} {item.bots.length === 1 ? 'bot' : 'bots'}
+                      </span>
+                    </div>
+                    <div className="font-mono-num text-[11px] text-slate-300">
+                      Ref <span className="font-bold text-white">₹{item.ref_price}</span> ·{' '}
+                      <span className="text-rose-300">SL ₹{item.stop_loss}</span> /{' '}
+                      <span className="text-emerald-300">Tgt ₹{item.target}</span>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {item.bots.map((b) => (
+                      <button
+                        key={b.id}
+                        onClick={() => {
+                          setStratFilter(b.id)
+                          setTradeTab('pending')
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-lime-400/50 hover:text-white"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: STRAT_COLORS[b.id] ?? '#94a3b8' }} />
+                        {b.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {consensusQueued.length === 0 && (
+                <div className="py-5 text-center text-xs text-slate-500">No pending buy proposals queued yet — new orders generate daily after 15:45 IST.</div>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Most-Held Active Positions */}
+          <div className="rounded-xl border border-cyan-500/25 bg-slate-950/65 p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+                Most-Held Active Positions ({consensusOpen.length} unique stocks)
+              </span>
+              <button
+                onClick={() => setTradeTab('positions')}
+                className="text-[10px] font-semibold text-cyan-300 hover:underline"
+              >
+                View all {data.positions?.length ?? 0} rows ↓
+              </button>
+            </div>
+            <div className="mt-2.5 space-y-2">
+              {consensusOpen.slice(0, 8).map((item) => (
+                <div key={item.symbol} className="rounded-lg border border-slate-800 bg-slate-900/60 p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <button onClick={() => onSelectStock(item.symbol)} className="text-xs font-black text-white hover:text-cyan-300">
+                        {item.symbol}
+                      </button>
+                      <span className="rounded-full border border-cyan-400/45 bg-cyan-500/15 px-2 py-0.5 font-mono-num text-[10px] font-black text-cyan-200">
+                        {item.bots.length} {item.bots.length === 1 ? 'bot' : 'bots'}
+                      </span>
+                      <span className={`font-mono-num text-[11px] font-bold ${tone(item.avg_pct)}`}>
+                        {pct(item.avg_pct)}
+                      </span>
+                    </div>
+                    <div className="font-mono-num text-[11px] text-slate-300">
+                      ₹{item.entry_price} → <span className="font-bold text-white">₹{item.last_price}</span> ·{' '}
+                      <span className="text-rose-300">SL ₹{item.stop_loss}</span>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {item.bots.map((b) => (
+                      <button
+                        key={b.id}
+                        onClick={() => {
+                          setStratFilter(b.id)
+                          setTradeTab('positions')
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-400/50 hover:text-white"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: STRAT_COLORS[b.id] ?? '#94a3b8' }} />
+                        {b.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {consensusOpen.length === 0 && (
+                <div className="py-5 text-center text-xs text-slate-500">No active open positions yet.</div>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* LEADERBOARD */}
