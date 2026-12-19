@@ -115,6 +115,20 @@ function ReviewCard({
             {(r as CommitteeReview & { policy_excluded?: boolean }).policy_excluded && (
               <span className="rounded border border-rose-500/35 bg-rose-950/30 px-1.5 py-0.5 text-[9px] font-bold text-rose-300">IPS EXCLUDED</span>
             )}
+            {r.unified && (
+              <span
+                title={`Unified Signal · short ${r.unified.short_score} / swing ${r.unified.swing_score} · ${r.unified.top.join(', ')}`}
+                className={`rounded border px-1.5 py-0.5 font-mono-num text-[9px] font-bold ${
+                  r.unified.aus >= 58
+                    ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-100'
+                    : r.unified.aus < 45
+                      ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                      : 'border-slate-600 bg-slate-800 text-slate-300'
+                }`}
+              >
+                AUS {r.unified.aus.toFixed(0)} · {r.unified.action}
+              </span>
+            )}
           </div>
           <div className="text-[10px] text-slate-500">
             {r.sector} · ₹{r.price} · Omni {r.omni_win_prob_pct}%{r.pnl_pct !== null ? ` · Your P&L ${fmt(r.pnl_pct)}` : ''}
@@ -536,7 +550,7 @@ export function CommitteePanel({ onSelectStock }: CommitteePanelProps) {
                         }`}>
                           {b.live_shock_veto ? 'LIVE SHOCK VETO' : b.action}
                         </span>
-                        <span className="font-mono-num text-[10px] text-slate-400">₹{b.price} · Comp {b.composite.toFixed(0)}</span>
+                        <span className="font-mono-num text-[10px] text-slate-400">₹{b.price} · Comp {b.composite.toFixed(0)}{b.aus != null ? ` · AUS ${b.aus.toFixed(0)}` : ''}</span>
                       </div>
                       <div className="font-mono-num text-xs font-bold text-emerald-300">{fmtInr(b.suggested_inr)}</div>
                     </div>

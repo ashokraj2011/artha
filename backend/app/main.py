@@ -976,3 +976,21 @@ def industry_rs_trend_endpoint(refresh: bool = Query(default=False)) -> dict:
     from .industry_rs import compute_industry_rs_trend
 
     return compute_industry_rs_trend(force_refresh=refresh)
+
+
+# ---------------------------------------------------------------------------
+# Artha Unified Signal (AUS) — evidence-weighted fusion of every engine
+# ---------------------------------------------------------------------------
+
+@app.get("/api/unified")
+def unified_signal_endpoint(refresh: bool = Query(default=False)) -> dict:
+    from .unified_signal import compute_unified_signal
+
+    return compute_unified_signal(force_refresh=refresh)
+
+
+@app.post("/api/unified/grade")
+def unified_signal_grade_endpoint() -> dict:
+    from .unified_signal import log_and_grade_unified
+
+    return log_and_grade_unified()

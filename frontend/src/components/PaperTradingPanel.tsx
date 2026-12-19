@@ -36,6 +36,7 @@ const STRAT_COLORS: Record<string, string> = {
   vol_pulse_3d: '#f43f5e',
   neural_cnn: '#e879f9',
   ga_alpha: '#10b981',
+  unified: '#818cf8',
   benchmark: '#94a3b8',
 }
 

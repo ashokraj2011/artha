@@ -3175,6 +3175,14 @@ export interface CommitteeReview {
   memo: string
   ai_memo?: CommitteeAiMemo | null
   live_shock?: LiveShockVeto | null
+  unified?: {
+    aus: number
+    action: string
+    conviction: number
+    short_score: number
+    swing_score: number
+    top: string[]
+  } | null
 }
 
 export interface CommitteeAiMemo {
@@ -3247,6 +3255,8 @@ export interface CioBuyItem {
   cfa_score: number
   timing_note: string
   live_shock_veto?: LiveShockVeto | null
+  aus?: number | null
+  aus_action?: string | null
   reason: string
   suggested_inr: number
 }
@@ -3505,4 +3515,75 @@ export interface SdeLabData {
     calibration?: Array<{ bucket: string; count: number; predicted_pct: number; realized_pct: number }>
   }
   notes: string[]
+}
+
+export interface UnifiedContribution {
+  engine: string
+  label: string
+  head: 'short' | 'swing'
+  z: number
+  points: number
+}
+
+export interface UnifiedStockRow {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  pnl_pct: number | null
+  price: number | null
+  stop_loss: number | null
+  target: number | null
+  aus: number
+  short_score: number
+  swing_score: number
+  conviction: number
+  engines_used: number
+  action: string
+  gates: string[]
+  committee_verdict: string | null
+  committee_composite: number | null
+  contributions: UnifiedContribution[]
+  tilts: Array<{ label: string; points: number }>
+}
+
+export interface UnifiedEngineRow {
+  id: string
+  label: string
+  head: 'short' | 'swing'
+  live_bot: string | null
+  prior_ic: number
+  prior_src: string
+  live_ic: number | null
+  live_n: number
+  live_excess_pct: number | null
+  ledger_horizon_d: number
+  shrunk_ic: number
+  trust: number
+  overlap: number
+  weight: number
+  coverage: number
+}
+
+export interface UnifiedChampion {
+  champion: 'AUS' | 'Committee'
+  reason: string
+  graded_sessions?: number
+  graded_rows?: number
+  aus_ic_5d?: number | null
+  committee_ic_5d?: number | null
+  checked_at?: string
+}
+
+export interface UnifiedSignalData {
+  updated_at: string
+  elapsed_seconds: number
+  stocks_scored: number
+  head_weights: { short: number; swing: number }
+  shrink_n0: number
+  action_counts: Record<string, number>
+  engines: UnifiedEngineRow[]
+  correlations: Array<{ a: string; b: string; rho: number; n: number }>
+  champion: UnifiedChampion
+  stocks: UnifiedStockRow[]
 }

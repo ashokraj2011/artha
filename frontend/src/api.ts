@@ -666,3 +666,9 @@ export async function fetchIndustryRsTrend(refresh = false): Promise<import('./t
   if (!res.ok) throw new Error('Failed to load Industry RS Trend')
   return res.json()
 }
+
+export async function fetchUnifiedSignal(refresh = false): Promise<import('./types').UnifiedSignalData> {
+  const res = await fetch(`${API_BASE}/unified${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to load Artha Unified Signal')
+  return res.json()
+}

@@ -691,10 +691,29 @@ def attach_ai_memos(review: dict[str, Any]) -> dict[str, Any]:
         shock_map = get_active_shock_veto_map()
     except Exception:
         shock_map = {}
+    try:
+        from .unified_signal import get_unified_map
+
+        aus_map = get_unified_map()
+    except Exception:
+        aus_map = {}
     for bucket in ("new_ideas", "holdings"):
         for r in review.get(bucket) or []:
             r["ai_memo"] = memos.get(_memo_key(session, r))
             r["live_shock"] = shock_map.get(str(r.get("symbol", "")).upper())
+            u = aus_map.get(str(r.get("symbol", "")).upper())
+            r["unified"] = (
+                {
+                    "aus": u["aus"],
+                    "action": u["action"],
+                    "conviction": u["conviction"],
+                    "short_score": u["short_score"],
+                    "swing_score": u["swing_score"],
+                    "top": [f"{c['label']} {c['points']:+.0f}" for c in (u.get("contributions") or [])[:3]],
+                }
+                if u
+                else None
+            )
     # Also dynamically attach live shock vetoes to CIO buys even on cached committee responses
     cio = review.get("cio")
     if isinstance(cio, dict) and shock_map:

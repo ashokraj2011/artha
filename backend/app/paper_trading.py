@@ -118,6 +118,11 @@ STRATEGY_DEFS: list[dict[str, str]] = [
         "name": "Genetic Alpha (GA DNA)",
         "description": "12-gene evolutionary strategy chromosome bred across 35 generations (Elitism, Crossover, Mutation) with Purged Walk-Forward OOS gate; uses its own evolved ATR stop, R/R target & hold window.",
     },
+    {
+        "id": "unified",
+        "name": "Unified Signal (AUS)",
+        "description": "Artha Unified Signal: every engine weighted by its measured out-of-sample & live edge, de-correlated, split into short/swing heads, with shock & IPS gates. Buys AUS Strong Buy / Buy only.",
+    },
 ]
 STRATEGY_IDS = [d["id"] for d in STRATEGY_DEFS]
 
@@ -618,7 +623,27 @@ def _build_candidates(signal_date: Optional[str] = None) -> tuple[dict[str, list
     except Exception as exc:
         logger.warning("Paper trading: Genetic Alpha failed: %s", exc)
 
-    # 12. RL Contextual Bandit Meta-Allocator (LinUCB over all base arms)
+    # 12. Artha Unified Signal (Bot #13) — evidence-weighted fusion of every engine above
+    try:
+        from .unified_signal import compute_unified_signal
+
+        aus_res = compute_unified_signal(force_refresh=True)
+        for s in aus_res.get("stocks") or []:
+            if s.get("action") in ("Strong Buy", "Buy") and s.get("price"):
+                drv = ", ".join(f"{c['label']} {c['points']:+.0f}" for c in (s.get("contributions") or [])[:2])
+                cands["unified"].append(_candidate(
+                    s["symbol"], s["price"],
+                    float(s["aus"]) + float(s["conviction"]) * 10.0,
+                    s.get("stop_loss"), s.get("target"),
+                    f"AUS {s['aus']:.0f} · {s['action']} · conv {s['conviction']:.2f} · {drv}",
+                    s.get("sector", ""),
+                    max_hold=12,
+                ))
+        cands["unified"].sort(key=lambda c: c["score"], reverse=True)
+    except Exception as exc:
+        logger.warning("Paper trading: Unified Signal failed: %s", exc)
+
+    # 13. RL Contextual Bandit Meta-Allocator (LinUCB over all base arms)
     try:
         s_date = signal_date or _signal_session_date()
         rl_cands, rl_meta = build_bandit_candidates(cands, s_date, fluid_data=fluid, global_echo_data=echo_data)
@@ -968,6 +993,13 @@ class PaperTradingScheduler:
                 except Exception as le_exc:
                     logger.warning("Living exchange daily memory refresh skipped: %s", le_exc)
                 from .evolution_engine import run_evolution_cycle
+
+                try:
+                    from .unified_signal import log_and_grade_unified
+
+                    result["unified_signal"] = log_and_grade_unified()
+                except Exception as aus_exc:
+                    logger.warning("Unified Signal ledger/grading skipped: %s", aus_exc)
 
                 evo_rep = run_evolution_cycle(paper_state=state, force_layer1=False, trigger="daily")
                 result["evolution"] = {

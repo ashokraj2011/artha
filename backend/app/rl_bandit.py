@@ -57,6 +57,7 @@ ARM_IDS: list[str] = [
     "vol_pulse_3d",
     "neural_cnn",
     "ga_alpha",
+    "unified",
 ]
 
 ARM_LABELS: dict[str, str] = {
@@ -71,6 +72,7 @@ ARM_LABELS: dict[str, str] = {
     "vol_pulse_3d": "Volume 3D Pulse",
     "neural_cnn": "Neural 1D-CNN",
     "ga_alpha": "Genetic Alpha",
+    "unified": "Unified Signal",
 }
 
 CONTEXT_NAMES: list[str] = [

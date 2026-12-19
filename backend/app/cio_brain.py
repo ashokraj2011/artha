@@ -291,6 +291,14 @@ def build_cio_brief(
     add_candidates: list[dict[str, Any]] = []
     fresh_candidates: list[dict[str, Any]] = []
     shock_vetoed_buys: list[dict[str, Any]] = []
+    # Artha Unified Signal: CIO ranks by AUS only after AUS beats the Committee on graded history
+    try:
+        from .unified_signal import AUS_CHAMPION_KEY, get_unified_map
+
+        aus_map = get_unified_map()
+        aus_champion = (get_portfolio_state(AUS_CHAMPION_KEY) or {}).get("champion") == "AUS"
+    except Exception:
+        aus_map, aus_champion = {}, False
 
     for r in reviews:
         sym = r["symbol"]
@@ -347,15 +355,20 @@ def build_cio_brief(
             "cfa_score": agents["cfa"]["score"],
             "timing_note": timing,
             "live_shock_veto": sv if (sv and sv.get("veto_buy")) else None,
+            "aus": (aus_map.get(sym) or {}).get("aus"),
+            "aus_action": (aus_map.get(sym) or {}).get("action"),
             "reason": bull_pts[0] if bull_pts else f"Composite {r['composite']:.0f} · CFA {agents['cfa']['score']:.0f}",
         }
+        rank_base = float(r["composite"])
+        if aus_champion and entry_obj["aus"] is not None:
+            rank_base = float(entry_obj["aus"])
         if r["owned"] and verdict == "Add More":
             # Prefer underweight winners (< 2.5% weight) so portfolio balances out
             underweight_bonus = max(0.0, (2.5 - float(r["position_weight_pct"])) * 2.5)
-            entry_obj["_rank"] = float(r["composite"]) + underweight_bonus + vol_rank_bonus
+            entry_obj["_rank"] = rank_base + underweight_bonus + vol_rank_bonus
             add_candidates.append(entry_obj)
         elif not r["owned"] and verdict == "Approve Buy":
-            entry_obj["_rank"] = float(r["composite"]) + vol_rank_bonus
+            entry_obj["_rank"] = rank_base + vol_rank_bonus
             fresh_candidates.append(entry_obj)
 
     add_candidates.sort(key=lambda x: -x["_rank"])
@@ -390,6 +403,14 @@ def build_cio_brief(
 
     # 4. Guardrails from Behaviour Coach, Goal Tracker, Concentration, Shock Radar & Active Alerts
     guardrails: list[str] = []
+    try:
+        from .unified_signal import AUS_CHAMPION_KEY as _AUS_KEY
+
+        _ch = get_portfolio_state(_AUS_KEY) or {}
+        if _ch:
+            guardrails.append(f"Unified Signal: {_ch.get('champion', 'Committee')} ranks buys — {_ch.get('reason', '')}")
+    except Exception:
+        pass
     if shock_vetoed_buys:
         sv_txt = ", ".join(f"{x['symbol']} ({x['day_chg_pct']:+.1f}%, {x.get('category', 'Shock')})" for x in shock_vetoed_buys[:4])
         guardrails.append(f"LIVE SHOCK VETO: Paused {len(shock_vetoed_buys)} Buy/Add More recommendation(s) due to live tape drop — {sv_txt}.")

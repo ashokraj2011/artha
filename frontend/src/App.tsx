@@ -77,6 +77,7 @@ import { CommitteePanel } from './components/CommitteePanel'
 import { ArthaAtlasPanel } from './components/ArthaAtlasPanel'
 import { LivingExchangePanel } from './components/LivingExchangePanel'
 import { MfRadarPanel } from './components/MfRadarPanel'
+import { UnifiedSignalPanel } from './components/UnifiedSignalPanel'
 import { BehaviourCoachPanel } from './components/BehaviourCoachPanel'
 import { GoalTrackerPanel } from './components/GoalTrackerPanel'
 import { PortfolioSection } from './components/PortfolioSection'
@@ -116,7 +117,7 @@ import type {
   ZerodhaStatus,
 } from './types'
 
-type PageViewMode = 'atlas' | 'living' | 'brief' | 'omni' | 'both' | 'master' | 'venn' | 'mfradar' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner' | 'paper' | 'committee' | 'coach' | 'goal'
+type PageViewMode = 'atlas' | 'living' | 'brief' | 'unified' | 'omni' | 'both' | 'master' | 'venn' | 'mfradar' | 'darkhorses' | 'sell' | 'cfa' | 'quant' | 'timeseries' | 'buzz' | 'sectors' | 'watchlist' | 'predictor' | 'portfolio' | 'scanner' | 'paper' | 'committee' | 'coach' | 'goal'
 
 export default function App() {
   const [viewMode, setViewMode] = useState<PageViewMode>('atlas')
@@ -858,6 +859,7 @@ export default function App() {
                 ['atlas', 'Artha Atlas', Compass, 'border-cyan-400/60 bg-gradient-to-r from-cyan-500/25 to-emerald-500/25 text-cyan-100'],
                 ['living', 'Living Exchange', HeartPulse, 'border-emerald-400/60 bg-gradient-to-r from-emerald-500/25 to-teal-500/25 text-emerald-100'],
                 ['brief', "Today's Brief", Sparkles, 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'],
+                ['unified', 'Unified Signal', Layers, 'border-indigo-400/60 bg-gradient-to-r from-indigo-500/25 to-violet-500/20 text-indigo-100'],
                 ['goal', 'Goal Tracker', Goal, 'border-lime-400/50 bg-lime-500/20 text-lime-200'],
                 ['omni', 'Omni ML', Cpu, 'border-emerald-400/55 bg-gradient-to-r from-emerald-500/25 to-violet-500/25 text-emerald-200'],
                 ['paper', 'Paper Trading', FlaskConical, 'border-lime-400/50 bg-lime-500/20 text-lime-200'],
@@ -922,6 +924,11 @@ export default function App() {
         {/* MUTUAL FUND HOLDINGS & FRESH-BUY RADAR */}
         {viewMode === 'mfradar' && (
           <MfRadarPanel onSelectStock={(sym) => setSelectedSymbol(sym)} />
+        )}
+
+        {/* ARTHA UNIFIED SIGNAL (EVIDENCE-WEIGHTED FUSION OF EVERY ENGINE) */}
+        {viewMode === 'unified' && (
+          <UnifiedSignalPanel onSelectStock={(sym) => setSelectedSymbol(sym)} />
         )}
 
         {/* TODAY'S 60-SECOND ACTION BRIEF */}
