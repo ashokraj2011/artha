@@ -1,5 +1,6 @@
 import { Brain, Compass, Crown, RefreshCw, TrendingUp, TrendingDown } from 'lucide-react'
 import type { SectorLeaderGroup, SectorRotationData, SectorRotationItem } from '../types'
+import { IndustryRsTrendPanel } from './IndustryRsTrendPanel'
 
 interface SectorRotationPanelProps {
   data: SectorRotationData | null
@@ -48,10 +49,14 @@ export function SectorRotationPanel({
 }: SectorRotationPanelProps) {
   const leaderGroups = data?.sector_leaders ?? []
   return (
-    <section
-      id="sector-rotation-section"
-      className="rounded-2xl border border-slate-800/90 bg-[#0C1220] p-4 sm:p-5 shadow-xl shadow-black/25"
-    >
+    <div className="space-y-6">
+      {/* 30-INDUSTRY RS PERCENTILE TREND (WEALTHLAB-STYLE SMOOTH MULTI-LINE CHART + TABLE) */}
+      <IndustryRsTrendPanel onSelectStock={onSelectStock} />
+
+      <section
+        id="sector-rotation-section"
+        className="rounded-2xl border border-slate-800/90 bg-[#0C1220] p-4 sm:p-5 shadow-xl shadow-black/25"
+      >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-teal-500/35 bg-teal-500/15">
@@ -266,6 +271,7 @@ export function SectorRotationPanel({
           </div>
         </div>
       )}
-    </section>
+      </section>
+    </div>
   )
 }

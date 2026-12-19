@@ -2486,6 +2486,47 @@ export interface GeneticAlphaData {
   stocks: GeneticStockRow[]
 }
 
+export interface IndustryRsStock {
+  symbol: string
+  price: number
+  ret_1m_pct: number
+  ret_3m_pct: number
+  rs_vs_nifty_3m: number
+  owned: boolean
+}
+
+export interface IndustryRsItem {
+  id: string
+  rank: number
+  name: string
+  color: string
+  rs_now: number
+  rs_1m_ago: number
+  rs_3m_ago: number
+  rs_6m_ago: number
+  delta_1m: number
+  delta_3m: number
+  ret_1m_pct: number
+  ret_3m_pct: number
+  ret_1y_pct: number
+  stock_count: number
+  owned_count: number
+  series: number[]
+  stocks: IndustryRsStock[]
+}
+
+export interface IndustryRsTrendData {
+  updated_at: string
+  elapsed_seconds: number
+  as_of: string
+  start_date: string
+  industry_count: number
+  stocks_tracked: number
+  dates: string[]
+  industries: IndustryRsItem[]
+  rising_stars: Array<{ id: string; name: string; rank: number; rs_now: number; delta_1m: number }>
+}
+
 export interface MfStockDetailData {
   symbol: string
   name: string

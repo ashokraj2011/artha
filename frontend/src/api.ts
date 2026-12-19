@@ -660,3 +660,9 @@ export async function evolveGeneticChallenger(): Promise<import('./types').Genet
   if (!res.ok) throw new Error('Failed to run Genetic Algorithm evolution')
   return res.json()
 }
+
+export async function fetchIndustryRsTrend(refresh = false): Promise<import('./types').IndustryRsTrendData> {
+  const res = await fetch(`${API_BASE}/sectors/rs-trend${refresh ? '?refresh=true' : ''}`)
+  if (!res.ok) throw new Error('Failed to load Industry RS Trend')
+  return res.json()
+}

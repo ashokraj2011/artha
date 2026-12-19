@@ -965,3 +965,14 @@ def genetic_alpha_evolve_endpoint() -> dict:
     from .genetic_algo import run_genetic_evolution
 
     return run_genetic_evolution(force_refresh=True)
+
+
+# ---------------------------------------------------------------------------
+# 30-Industry Relative Strength (RS) Percentile Trend (WealthLab-style)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/sectors/rs-trend")
+def industry_rs_trend_endpoint(refresh: bool = Query(default=False)) -> dict:
+    from .industry_rs import compute_industry_rs_trend
+
+    return compute_industry_rs_trend(force_refresh=refresh)
