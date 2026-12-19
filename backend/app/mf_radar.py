@@ -2,8 +2,8 @@
 
 Pulls official SEBI-disclosed Domestic Mutual Fund holdings & quarter-over-quarter changes
 (via Screener.in's DII drilldown API) across:
-  - All user portfolio equity holdings (~85 stocks)
-  - NIFTY 100 universe
+  - All user portfolio equity holdings
+  - NIFTY 500 universe (large + mid + small caps)
   - Niche / Dark Horses & top Committee picks
   - Plus instant on-demand lookup for ANY NSE stock!
 
@@ -285,10 +285,19 @@ def fetch_stock_mf_holdings(symbol: str, force_refresh: bool = False) -> dict[st
     html = ""
     page_url = f"https://www.screener.in/company/{sym}/consolidated/"
     try:
-        r = requests.get(page_url, headers={"User-Agent": UA}, timeout=12)
-        if r.status_code != 200 or 'id="shareholding"' not in r.text:
-            page_url = f"https://www.screener.in/company/{sym}/"
+        r = None
+        for attempt, backoff in enumerate((0.0, 3.0, 8.0, 15.0)):
+            if backoff:
+                time.sleep(backoff)
             r = requests.get(page_url, headers={"User-Agent": UA}, timeout=12)
+            if r.status_code == 429:
+                continue
+            if r.status_code != 200 or 'id="shareholding"' not in r.text:
+                page_url = f"https://www.screener.in/company/{sym}/"
+                r = requests.get(page_url, headers={"User-Agent": UA}, timeout=12)
+                if r.status_code == 429:
+                    continue
+            break
         if r.status_code == 429:
             return {"symbol": sym, "error": "Screener rate-limited (429) — retry shortly", "found": False}
         if r.status_code != 200:
@@ -852,7 +861,7 @@ class MfRadarScanManager:
                 "fetched_live": 0,
                 "cached_reused": 0,
                 "errors": 0,
-                "message": "Collecting portfolio + NIFTY 100 + niche stock list...",
+                "message": "Collecting portfolio + NIFTY 500 (large, mid & small caps) stock list...",
             }
             self._jobs[job_id] = job
             self._active_job_id = job_id
@@ -868,7 +877,7 @@ class MfRadarScanManager:
                 for h in holdings
                 if isinstance(h, dict) and h.get("asset_type") == "Equity" and h.get("symbol")
             ]
-            n100_syms = [str(x.get("symbol", "")).upper() for x in get_universe_stocks("nifty100") if x.get("symbol")]
+            n100_syms = [str(x.get("symbol", "")).upper() for x in get_universe_stocks("nifty500") if x.get("symbol")]
             comm = get_portfolio_state("committee_review_v1") or {}
             comm_syms = [
                 str(r.get("symbol", "")).upper()
@@ -900,12 +909,12 @@ class MfRadarScanManager:
 
             # Polite parallel fetch (3 workers, slight pacing to stay friendly with Screener.in)
             def _worker(sym: str) -> tuple[str, bool]:
-                time.sleep(0.25)
+                time.sleep(0.9)
                 res = fetch_stock_mf_holdings(sym, force_refresh=True)
                 return sym, bool(res.get("found"))
 
             if to_fetch:
-                with ThreadPoolExecutor(max_workers=3) as pool:
+                with ThreadPoolExecutor(max_workers=2) as pool:
                     futs = {pool.submit(_worker, s): s for s in to_fetch}
                     for fut in as_completed(futs):
                         sym = futs[fut]

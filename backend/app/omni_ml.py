@@ -231,9 +231,9 @@ def compute_omni_ml_predictions(force_refresh: bool = False) -> dict[str, Any]:
     extra_syms = sorted((set(dh_map.keys()) | set(young_radar_map.keys()) | set(pf_map.keys())) - set(ml_map.keys()))
     extra_ml_scores = score_custom_symbols_with_ml(extra_syms) if extra_syms else {}
 
-    # Batch-download FRESH live 1Y candles for ALL portfolio equities + extra Dark Horses
-    # so EVERY portfolio holding (e.g. DIXON, APLAPOLLO, HBLENGINE) reflects TODAY's live candle & qtmath metrics!
-    live_candle_syms = sorted(set(pf_map.keys()) | set(extra_syms))
+    # Batch-download FRESH live 1Y candles for ALL portfolio equities + extra Dark Horses + every ML-scored stock
+    # that the NIFTY 100 Quant Lab does not cover (mid & small caps), so the Quant engine scores them too.
+    live_candle_syms = sorted(set(pf_map.keys()) | set(extra_syms) | (set(ml_map.keys()) - set(q_map.keys())))
     live_tech_map: dict[str, dict[str, Any]] = {}
     live_quant_map: dict[str, dict[str, Any]] = {}
     live_candle_as_of: Optional[str] = None

@@ -122,7 +122,7 @@ export async function fetchLatestMlPrediction(): Promise<{ has_data: boolean; pr
 }
 
 export async function startMlTraining(params: {
-  universe: 'nifty100' | 'nifty200' | 'sector_leaders'
+  universe: 'nifty100' | 'nifty200' | 'nifty500' | 'sector_leaders'
   target_pct: number
   stop_pct: number
   horizon_days: number

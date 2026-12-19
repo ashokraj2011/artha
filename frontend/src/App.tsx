@@ -144,7 +144,7 @@ export default function App() {
   const [activeMlJob, setActiveMlJob] = useState<MlPredictionJob | null>(null)
   const [isTrainingMl, setIsTrainingMl] = useState<boolean>(false)
   const [mlError, setMlError] = useState<string | null>(null)
-  const [mlUniverse, setMlUniverse] = useState<'nifty100' | 'nifty200' | 'sector_leaders'>('nifty100')
+  const [mlUniverse, setMlUniverse] = useState<'nifty100' | 'nifty200' | 'nifty500' | 'sector_leaders'>('nifty500')
   const [mlTargetPct, setMlTargetPct] = useState<number>(5)
   const [mlStopPct, setMlStopPct] = useState<number>(4)
   const [mlHorizonDays, setMlHorizonDays] = useState<number>(20)
@@ -567,7 +567,7 @@ export default function App() {
   )
 
   const runMlTraining = useCallback(
-    async (overrideUniverse?: 'nifty100' | 'nifty200' | 'sector_leaders') => {
+    async (overrideUniverse?: 'nifty100' | 'nifty200' | 'nifty500' | 'sector_leaders') => {
       stopMlPolling()
       setMlError(null)
       setIsTrainingMl(true)

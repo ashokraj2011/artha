@@ -21,8 +21,8 @@ interface AiPredictorSectionProps {
   mlJob: MlPredictionJob | null
   isTraining: boolean
   activeMlJob: MlPredictionJob | null
-  mlUniverse: 'nifty100' | 'nifty200' | 'sector_leaders'
-  setMlUniverse: (v: 'nifty100' | 'nifty200' | 'sector_leaders') => void
+  mlUniverse: 'nifty100' | 'nifty200' | 'nifty500' | 'sector_leaders'
+  setMlUniverse: (v: 'nifty100' | 'nifty200' | 'nifty500' | 'sector_leaders') => void
   targetPct: number
   setTargetPct: (v: number) => void
   stopPct: number
@@ -70,7 +70,7 @@ export function AiPredictorSection({
   const preds = mlJob?.predictions ?? []
   const universeDisplayName =
     mlJob?.config?.universe ??
-    (mlUniverse === 'sector_leaders' ? 'Sector Leaders' : mlUniverse === 'nifty200' ? 'NIFTY 200' : 'NIFTY 100')
+    (mlUniverse === 'sector_leaders' ? 'Sector Leaders' : mlUniverse === 'nifty200' ? 'NIFTY 200' : mlUniverse === 'nifty500' ? 'NIFTY 500' : 'NIFTY 100')
 
   const availableSectors = useMemo(() => {
     const counts = new Map<string, number>()
@@ -161,12 +161,13 @@ export function AiPredictorSection({
                 Universe
                 <select
                   value={mlUniverse}
-                  onChange={(e) => setMlUniverse(e.target.value as 'nifty100' | 'nifty200' | 'sector_leaders')}
+                  onChange={(e) => setMlUniverse(e.target.value as 'nifty100' | 'nifty200' | 'nifty500' | 'sector_leaders')}
                   disabled={isTraining}
                   className="bg-transparent font-mono-num font-bold text-violet-300 focus:outline-none"
                 >
                   <option value="nifty100" className="bg-slate-900">NIFTY 100</option>
                   <option value="nifty200" className="bg-slate-900">NIFTY 200</option>
+                  <option value="nifty500" className="bg-slate-900">NIFTY 500 (Large + Mid + Small)</option>
                   <option value="sector_leaders" className="bg-slate-900">Sector Leaders (~94)</option>
                 </select>
               </label>

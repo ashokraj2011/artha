@@ -86,29 +86,14 @@ def _zscore_cross_section(mat: np.ndarray) -> np.ndarray:
 
 
 def _load_universe_and_tensors() -> dict[str, Any]:
-    """Fetch 3y daily OHLCV for NIFTY 100 + user holdings and construct causal (T, N, 8) feature tensor."""
-    holdings = get_portfolio_state("holdings") or []
-    owned_set = {
-        str(h.get("symbol", "")).upper()
-        for h in holdings
-        if isinstance(h, dict) and h.get("asset_type") == "Equity" and h.get("symbol")
+    """Fetch 3y daily OHLCV for NIFTY 500 (Large + Mid + Small caps) + holdings and build the causal (T, N, 8) tensor."""
+    from .model_universe import cost_round_trip, get_model_universe
+
+    model_u = get_model_universe()
+    owned_set = {s for s, m in model_u.items() if m["owned"]}
+    meta_map: dict[str, dict[str, str]] = {
+        s: {"name": str(m["name"]), "sector": str(m["sector"]), "cap_bucket": m["cap_bucket"]} for s, m in model_u.items()
     }
-    n100 = get_universe_stocks("nifty100")
-    meta_map: dict[str, dict[str, str]] = {}
-    for item in n100:
-        s = str(item.get("symbol", "")).upper()
-        if s:
-            meta_map[s] = {"name": str(item.get("name") or s), "sector": str(item.get("sector") or "")}
-    for u in ("nifty500",):
-        try:
-            for item in get_universe_stocks(u):
-                s = str(item.get("symbol", "")).upper()
-                if s in owned_set and s not in meta_map:
-                    meta_map[s] = {"name": str(item.get("name") or s), "sector": str(item.get("sector") or "")}
-        except Exception:
-            pass
-    for s in owned_set:
-        meta_map.setdefault(s, {"name": s, "sector": ""})
 
     symbols = sorted(meta_map.keys())
     tickers = ["^NSEI"] + [f"{s}.NS" for s in symbols]
@@ -207,6 +192,17 @@ def _load_universe_and_tensors() -> dict[str, Any]:
     tr = np.maximum(H - L, np.maximum(np.abs(H - prev_c), np.abs(L - prev_c)))
     atr14 = pd.DataFrame(tr).rolling(14, min_periods=5).mean().bfill().to_numpy()
 
+    # Causal liquidity: median 20D traded value (Rs Cr) known at day t
+    turn_cr = pd.DataFrame(C * V / 1e7).rolling(20, min_periods=10).median().fillna(0.0).to_numpy()
+    liq_ok = turn_cr >= 10.0
+    try:
+        update_liquidity_map = {s: float(turn_cr[-1, i]) for i, s in enumerate(valid_syms)}
+        from .model_universe import update_liquidity
+
+        update_liquidity(update_liquidity_map)
+    except Exception:
+        pass
+
     # Cross-sectionally standardize all 8 factor channels per day t -> (T, N, 8)
     F = np.stack(
         [
@@ -235,6 +231,11 @@ def _load_universe_and_tensors() -> dict[str, Any]:
         "ATR": atr14,
         "RSI": rsi14,
         "F": F,
+        # Causal tradeability mask: median 20D traded value at day t >= liquidity floor (Rs Cr)
+        "LIQ": liq_ok,
+        "TURN_CR": turn_cr,
+        # Per-stock round-trip cost by cap bucket (Large 0.25% / Mid 0.30% / Small 0.40% / Micro 0.50%)
+        "COST": np.array([cost_round_trip(s) for s in valid_syms], dtype=np.float64),
     }
 
 
@@ -279,7 +280,7 @@ def _simulate_genome(
             break
         row_scores = scores[idx_rel].copy()
         # Apply RSI overbought gate + valid price/ATR mask
-        invalid = (RSI[t] > max_rsi) | (C[t] <= 0.0) | (ATR[t] <= 0.0) | (O[t + 1] <= 0.0)
+        invalid = (RSI[t] > max_rsi) | (C[t] <= 0.0) | (ATR[t] <= 0.0) | (O[t + 1] <= 0.0) | (~data["LIQ"][t])
         row_scores[invalid] = -1e9
 
         # Pick top-K stocks
@@ -318,7 +319,7 @@ def _simulate_genome(
                     break
                 exit_px = float(C[d, j])
 
-            net_ret = (exit_px / entry_px - 1.0) - COST_ROUND_TRIP
+            net_ret = (exit_px / entry_px - 1.0) - float(data["COST"][j])
             batch_rets.append(net_ret)
             trade_rets.append(net_ret)
             if net_ret > 0:
@@ -460,8 +461,10 @@ def _score_live_stocks(genome: np.ndarray, data: dict[str, Any]) -> list[dict[st
         contribs.sort(key=lambda x: -x[0])
         drivers = [f"{lbl} ({val:+.2f})" for val, lbl in contribs[:2] if val > 0.05]
 
+        liquid = bool(data["LIQ"][-1][i])
         signal = (
-            "GA Strong Buy" if (passes_rsi and ga_score >= 76.0)
+            "Illiquid (< ₹10 Cr/day)" if (not liquid and ga_score >= 62.0)
+            else "GA Strong Buy" if (passes_rsi and ga_score >= 76.0)
             else ("GA Buy" if (passes_rsi and ga_score >= 62.0)
             else ("Overbought (RSI Gate)" if (not passes_rsi and ga_score >= 62.0)
             else ("GA Watch" if ga_score >= 45.0 else "GA Avoid")))
@@ -470,6 +473,8 @@ def _score_live_stocks(genome: np.ndarray, data: dict[str, Any]) -> list[dict[st
             "symbol": sym,
             "name": (meta.get(sym) or {}).get("name") or sym,
             "sector": (meta.get(sym) or {}).get("sector") or "",
+            "cap_bucket": (meta.get(sym) or {}).get("cap_bucket") or "Micro",
+            "turnover_cr": round(float(data["TURN_CR"][-1][i]), 1),
             "owned": sym in owned,
             "as_of": as_of,
             "price": round(px, 2),
@@ -651,7 +656,8 @@ def run_genetic_evolution(
             "population_size": pop_size,
             "organisms_evaluated": generations * pop_size,
             "stocks_modeled": len(data["symbols"]),
-            "cost_round_trip_pct": round(COST_ROUND_TRIP * 100.0, 2),
+            "cost_round_trip_pct": "0.25% Large / 0.30% Mid / 0.40% Small / 0.50% Micro",
+            "liquidity_floor_cr": 10.0,
             "purge_sessions": PURGE_SESSIONS,
             "train_range": f"{data['dates'][t_train_start]} → {data['dates'][t_train_end - 1]}",
             "oos_range": f"{data['dates'][t_oos_start]} → {data['dates'][t_oos_end - 1]}",

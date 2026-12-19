@@ -333,6 +333,9 @@ def compute_unified_signal(force_refresh: bool = False) -> dict[str, Any]:
         excluded = set(get_cio_policy().get("excluded_sectors") or [])
     except Exception:
         excluded = set()
+    from .model_universe import LIQ_FLOOR_CR, cap_bucket, get_model_universe, liquidity_check
+
+    model_meta = get_model_universe()
 
     omni = {r["symbol"].upper(): r for r in _rows("omni_ml_latest_v1", "items")}
     sde_rows = {r["symbol"].upper(): r for r in _rows("sde_lab_v1", "stocks")}
@@ -399,17 +402,28 @@ def compute_unified_signal(force_refresh: bool = False) -> dict[str, Any]:
 
         om = omni.get(sym) or {}
         mr = meta_rows.get(sym) or {}
-        sector = om.get("sector") or (comm_map.get(sym) or {}).get("sector") or mr.get("sector") or ""
+        sector = om.get("sector") or (comm_map.get(sym) or {}).get("sector") or mr.get("sector") or (model_meta.get(sym) or {}).get("sector") or ""
         gates: list[str] = []
         sv = shock.get(sym)
         if sv and sv.get("veto_buy"):
             gates.append(f"Live Shock Veto ({sv['day_chg_pct']:+.1f}% · {sv.get('category', '')})")
         if sector and sector in excluded:
             gates.append(f"IPS excluded sector ({sector})")
+        liquid, turn_cr = liquidity_check(sym)
+        bucket = cap_bucket(sym)
+        if not liquid:
+            gates.append(
+                f"Illiquid: median turnover ₹{turn_cr:.1f} Cr/day < ₹{LIQ_FLOOR_CR:.0f} Cr" if turn_cr is not None
+                else "Liquidity unknown (not yet measured)"
+            )
 
         # Buys need the SWING head (selection) to agree; the SHORT head only refines timing
         if gates:
-            action = "Vetoed" if any("Shock" in g for g in gates) else "IPS Excluded"
+            action = (
+                "Vetoed" if any("Shock" in g for g in gates)
+                else "IPS Excluded" if any("IPS" in g for g in gates)
+                else "Illiquid"
+            )
         elif aus >= 66 and conviction >= 0.55 and swing_sc >= 60 and short_sc >= 48:
             action = "Strong Buy"
         elif aus >= 58 and conviction >= 0.45 and swing_sc >= 54:
@@ -430,8 +444,10 @@ def compute_unified_signal(force_refresh: bool = False) -> dict[str, Any]:
         contribs.sort(key=lambda c: -abs(c["points"]))
         stocks.append({
             "symbol": sym,
-            "name": om.get("company_name") or mr.get("name") or sym,
+            "name": om.get("company_name") or mr.get("name") or (model_meta.get(sym) or {}).get("name") or sym,
             "sector": sector,
+            "cap_bucket": bucket,
+            "turnover_cr": turn_cr,
             "owned": bool(h),
             "pnl_pct": round(float(h.get("net_chg_pct") or 0), 1) if h else None,
             "price": round(price, 2) if price else None,
@@ -463,8 +479,13 @@ def compute_unified_signal(force_refresh: bool = False) -> dict[str, Any]:
         for e in engines
     ]
     counts: dict[str, int] = {}
+    bucket_counts: dict[str, dict[str, int]] = {}
     for s in stocks:
         counts[s["action"]] = counts.get(s["action"], 0) + 1
+        bc = bucket_counts.setdefault(s["cap_bucket"], {"scored": 0, "buys": 0})
+        bc["scored"] += 1
+        if s["action"] in ("Strong Buy", "Buy"):
+            bc["buys"] += 1
 
     payload = {
         "updated_at": _now_iso(),
@@ -474,6 +495,8 @@ def compute_unified_signal(force_refresh: bool = False) -> dict[str, Any]:
         "head_weights": HEAD_WEIGHTS,
         "shrink_n0": SHRINK_N0,
         "action_counts": counts,
+        "cap_bucket_counts": bucket_counts,
+        "liquidity_floor_cr": LIQ_FLOOR_CR,
         "engines": sorted(engines_out, key=lambda x: (x["head"], -x["weight"])),
         "correlations": sorted(corr_out, key=lambda c: -abs(c["rho"]))[:12],
         "champion": champ or {"champion": "Committee", "reason": "Collecting graded AUS history before any switch."},

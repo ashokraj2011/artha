@@ -18,6 +18,14 @@ const ACTION_STYLE: Record<string, string> = {
   Avoid: 'border-rose-500/50 bg-rose-500/20 text-rose-200',
   Vetoed: 'border-rose-400/60 bg-rose-600/25 text-rose-100',
   'IPS Excluded': 'border-slate-500 bg-slate-800 text-slate-300',
+  Illiquid: 'border-slate-500 bg-slate-900 text-slate-400',
+}
+
+const CAP_STYLE: Record<string, string> = {
+  Large: 'bg-sky-500/15 text-sky-200',
+  Mid: 'bg-violet-500/15 text-violet-200',
+  Small: 'bg-amber-500/15 text-amber-200',
+  Micro: 'bg-slate-700/60 text-slate-300',
 }
 
 function scoreTone(v: number): string {
@@ -66,6 +74,7 @@ export function UnifiedSignalPanel({ onSelectStock }: UnifiedSignalPanelProps) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('buys')
+  const [capFilter, setCapFilter] = useState<'ALL' | 'Large' | 'Mid' | 'Small' | 'Micro'>('ALL')
   const [search, setSearch] = useState('')
   const [openSym, setOpenSym] = useState<string | null>(null)
 
@@ -91,6 +100,7 @@ export function UnifiedSignalPanel({ onSelectStock }: UnifiedSignalPanelProps) {
     return list
       .filter((s) => {
         if (q && !s.symbol.includes(q) && !s.name.toUpperCase().includes(q)) return false
+        if (capFilter !== 'ALL' && s.cap_bucket !== capFilter) return false
         if (filter === 'buys') return s.action === 'Strong Buy' || s.action === 'Buy'
         if (filter === 'holdings') return s.owned
         if (filter === 'avoid') return s.action === 'Avoid' || s.action === 'Weak'
@@ -98,7 +108,7 @@ export function UnifiedSignalPanel({ onSelectStock }: UnifiedSignalPanelProps) {
         return true
       })
       .sort((a, b) => (filter === 'avoid' ? a.aus - b.aus : b.aus - a.aus))
-  }, [data, filter, search])
+  }, [data, filter, search, capFilter])
 
   if (loading && !data) {
     return (
@@ -136,7 +146,8 @@ export function UnifiedSignalPanel({ onSelectStock }: UnifiedSignalPanelProps) {
               <p className="mt-0.5 max-w-3xl text-xs text-slate-400">
                 One score per stock. Each engine is weighted by its measured edge (out-of-sample prior, updated by live Paper-Arena results and shrunk
                 toward the prior until enough data arrives), discounted when it overlaps other engines, and split into a short-term timing head and a swing
-                selection head. Shock vetoes and IPS rules are hard gates.
+                selection head. Shock vetoes, IPS rules and a ₹{data.liquidity_floor_cr ?? 10} Cr/day liquidity floor are hard gates. Covers NIFTY 500
+                (large, mid & small caps) with higher trading costs for smaller caps.
               </p>
             </div>
           </div>
@@ -258,12 +269,29 @@ export function UnifiedSignalPanel({ onSelectStock }: UnifiedSignalPanelProps) {
               </button>
             ))}
           </div>
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search symbol..."
-            className="w-44 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px] font-semibold">
+              {(['ALL', 'Large', 'Mid', 'Small', 'Micro'] as const).map((b) => {
+                const bc = data.cap_bucket_counts?.[b]
+                return (
+                  <button
+                    key={b}
+                    onClick={() => setCapFilter(b)}
+                    className={`rounded-md px-2.5 py-1 ${capFilter === b ? 'bg-indigo-500/25 text-indigo-100' : 'text-slate-400 hover:text-slate-200'}`}
+                  >
+                    {b === 'ALL' ? 'All caps' : `${b} cap`}
+                    {bc ? <span className="ml-1 font-mono-num text-[10px] text-slate-500">{bc.buys}/{bc.scored}</span> : null}
+                  </button>
+                )
+              })}
+            </div>
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search symbol..."
+              className="w-44 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
+            />
+          </div>
         </div>
 
         <div className="mt-3 overflow-x-auto">
@@ -287,13 +315,17 @@ export function UnifiedSignalPanel({ onSelectStock }: UnifiedSignalPanelProps) {
                     <td className="py-2 pr-2">
                       <div className="flex items-center gap-1.5">
                         <button onClick={() => onSelectStock(s.symbol)} className="font-bold text-white hover:text-indigo-300">{s.symbol}</button>
+                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${CAP_STYLE[s.cap_bucket] ?? ''}`}>{s.cap_bucket}</span>
                         {s.owned && (
                           <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[9px] font-bold text-indigo-200">
                             HELD{s.pnl_pct != null ? ` ${s.pnl_pct >= 0 ? '+' : ''}${s.pnl_pct}%` : ''}
                           </span>
                         )}
                       </div>
-                      <div className="text-[10px] text-slate-500">{s.sector || 'NSE'}{s.price ? ` · ₹${s.price}` : ''} · {s.engines_used} engines</div>
+                      <div className="text-[10px] text-slate-500">
+                        {s.sector || 'NSE'}{s.price ? ` · ₹${s.price}` : ''} · {s.engines_used} engines
+                        {s.turnover_cr != null ? ` · ₹${s.turnover_cr.toFixed(0)} Cr/day` : ''}
+                      </div>
                     </td>
                     <td className={`py-2 px-2 text-right font-mono-num text-base font-black ${scoreTone(s.aus)}`}>{s.aus.toFixed(0)}</td>
                     <td className="py-2 px-2">

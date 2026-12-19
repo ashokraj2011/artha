@@ -455,7 +455,7 @@ def import_portfolio(req: PortfolioImportRequest) -> dict:
 
 
 class PredictTrainRequest(BaseModel):
-    universe: str = Field(default="nifty100", description="nifty100 | nifty200 | sector_leaders")
+    universe: str = Field(default="nifty500", description="nifty100 | nifty200 | nifty500 | sector_leaders")
     target_pct: float = Field(default=5.0, ge=3.0, le=15.0)
     stop_pct: float = Field(default=4.0, ge=2.0, le=10.0)
     horizon_days: int = Field(default=20, ge=10, le=45)

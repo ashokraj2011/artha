@@ -397,24 +397,16 @@ def compute_fluid_dynamics(force_refresh: bool = False) -> dict[str, Any]:
         })
     sector_flux.sort(key=lambda x: x["flux_index"], reverse=True)
 
-    # 3. Stock Universe: NIFTY 100 + All Portfolio Equities + Young Niche Radar
-    n100_list = get_universe_stocks("nifty100")
+    # 3. Stock Universe: NIFTY 500 (Large + Mid + Small caps) + All Portfolio Equities + Young Niche Radar
+    from .model_universe import get_model_universe
+
     meta_by_sym: dict[str, dict[str, str]] = {}
-    for s in n100_list:
-        sym = s["symbol"].upper()
+    for sym, m in get_model_universe(include_holdings=False).items():
         meta_by_sym[sym] = {
-            "name": s.get("company_name") or sym,
-            "sector": s.get("industry") or "NIFTY 100",
-            "tier": s.get("index_tier") or "NIFTY 100",
+            "name": m["name"],
+            "sector": m["sector"],
+            "tier": m["tier"],
         }
-    for yr in YOUNG_NICHE_RADAR:
-        sym = yr["symbol"].upper()
-        if sym not in meta_by_sym:
-            meta_by_sym[sym] = {
-                "name": yr["name"],
-                "sector": yr["sector"],
-                "tier": "Young Niche",
-            }
 
     pf_snap = get_portfolio_snapshot()
     pf_items = (pf_snap.get("job") or {}).get("items") or []
@@ -468,6 +460,14 @@ def compute_fluid_dynamics(force_refresh: bool = False) -> dict[str, Any]:
             })
 
     stocks.sort(key=lambda x: x["fluid_score"], reverse=True)
+    try:
+        from .model_universe import cap_bucket, update_liquidity
+
+        update_liquidity({s["symbol"]: s.get("median_turnover_cr") for s in stocks})
+        for s in stocks:
+            s["cap_bucket"] = cap_bucket(s["symbol"])
+    except Exception as exc:
+        logger.warning("Fluid: liquidity/cap tagging skipped: %s", exc)
 
     # Portfolio Fluid Health Summary
     owned_stocks = [s for s in stocks if s["owned"]]

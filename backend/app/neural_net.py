@@ -687,9 +687,11 @@ def compute_neural_pattern_net(force_refresh: bool = False) -> dict[str, Any]:
     np.random.seed(42)
     device, device_label = _pick_device()
 
+    from .model_universe import get_model_universe
+
     holdings = get_portfolio_state("holdings") or []
     owned_syms = {h["symbol"] for h in holdings if isinstance(h, dict) and h.get("asset_type") == "Equity" and h.get("symbol")}
-    meta_map = {s["symbol"]: s for s in get_universe_stocks("nifty100")}
+    meta_map = {sym: {"symbol": sym, "name": m["name"], "sector": m["sector"]} for sym, m in get_model_universe().items()}
     omni_items = (get_portfolio_state("omni_ml_latest_v1") or {}).get("items") or []
     omni_map = {x["symbol"]: x for x in omni_items}
     for x in omni_items:

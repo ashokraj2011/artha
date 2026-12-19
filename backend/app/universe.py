@@ -34,6 +34,18 @@ UNIVERSE_CONFIG: dict[str, dict[str, str]] = {
         "url": "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
         "tier": "NIFTY 500",
     },
+    "niftymidcap150": {
+        "name": "NIFTY Midcap 150",
+        "description": "NSE mid caps (ranks 101-250 by full market cap)",
+        "url": "https://nsearchives.nseindia.com/content/indices/ind_niftymidcap150list.csv",
+        "tier": "Midcap 150",
+    },
+    "niftysmallcap250": {
+        "name": "NIFTY Smallcap 250",
+        "description": "NSE small caps (ranks 251-500 by full market cap)",
+        "url": "https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap250list.csv",
+        "tier": "Smallcap 250",
+    },
 }
 
 # Curated fallback list (NIFTY 50 + NIFTY Next 50 + major NIFTY 200 leaders)

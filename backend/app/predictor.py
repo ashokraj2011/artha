@@ -776,6 +776,9 @@ class PredictorJobManager:
         elif u_low == "nifty200":
             uid = "nifty200"
             u_label = "NIFTY 200"
+        elif u_low == "nifty500":
+            uid = "nifty500"
+            u_label = "NIFTY 500"
         else:
             uid = "nifty100"
             u_label = "NIFTY 100"
@@ -1275,6 +1278,11 @@ class PredictorJobManager:
 
 
 predictor_manager = PredictorJobManager()
+
+
+def start_ml_prediction_job(universe: str = "nifty500") -> dict[str, Any]:
+    """Entry point used by the Evolution Engine's weekly Layer-1 retrain (NIFTY 500: large + mid + small caps)."""
+    return predictor_manager.start_training(universe=universe)
 
 
 def get_latest_ml_prediction() -> Optional[dict[str, Any]]:

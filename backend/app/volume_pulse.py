@@ -243,10 +243,12 @@ def compute_volume_pulse(force_refresh: bool = False) -> dict[str, Any]:
             return cached
 
     t0 = time.time()
-    # Universe: NIFTY 100 + user equity holdings
+    # Universe: NIFTY 500 (Large + Mid + Small caps) + user equity holdings + Young Niche radar
+    from .model_universe import get_model_universe, turnover_cr_from_df, update_liquidity
+
     holdings = get_portfolio_state("holdings") or []
     owned_syms = {h["symbol"] for h in holdings if isinstance(h, dict) and h.get("asset_type") == "Equity" and h.get("symbol")}
-    meta_map = {s["symbol"]: s for s in get_universe_stocks("nifty100")}
+    meta_map = {sym: {"symbol": sym, "name": m["name"], "sector": m["sector"]} for sym, m in get_model_universe().items()}
     omni_items = (get_portfolio_state("omni_ml_latest_v1") or {}).get("items") or []
     for x in omni_items:
         meta_map.setdefault(x["symbol"], {"symbol": x["symbol"], "name": x.get("company_name") or x["symbol"], "sector": x.get("sector") or ""})
@@ -267,11 +269,13 @@ def compute_volume_pulse(force_refresh: bool = False) -> dict[str, Any]:
     frames: list[pd.DataFrame] = []
     latest_rows: dict[str, pd.Series] = {}
     latest_dates: dict[str, str] = {}
+    turnover: dict[str, float | None] = {}
 
     for sym in symbols:
         df = _extract_ohlcv(raw, yf_map[sym])
         if df is None:
             continue
+        turnover[sym] = turnover_cr_from_df(df)
         f = _compute_features(df)
         f = f.iloc[25:]  # drop warmup NaNs
         if len(f) < 40:
@@ -291,6 +295,10 @@ def compute_volume_pulse(force_refresh: bool = False) -> dict[str, Any]:
 
     if not frames or not latest_rows:
         raise RuntimeError("Insufficient OHLCV history to compute 3-Day Volume Price Pulse")
+    try:
+        update_liquidity(turnover)
+    except Exception as exc:
+        logger.warning("Volume Pulse: liquidity update skipped: %s", exc)
 
     panel = pd.concat(frames, ignore_index=True)
     panel = panel.sort_values("date").reset_index(drop=True)

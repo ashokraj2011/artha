@@ -628,7 +628,7 @@ export interface MlPredictionJob {
   error: string | null
   config: {
     universe: string
-    universe_id?: 'nifty100' | 'nifty200' | 'sector_leaders'
+    universe_id?: 'nifty100' | 'nifty200' | 'nifty500' | 'sector_leaders'
     target_pct: number
     stop_pct: number
     horizon_days: number
@@ -3529,6 +3529,8 @@ export interface UnifiedStockRow {
   symbol: string
   name: string
   sector: string
+  cap_bucket: 'Large' | 'Mid' | 'Small' | 'Micro'
+  turnover_cr: number | null
   owned: boolean
   pnl_pct: number | null
   price: number | null
@@ -3582,6 +3584,8 @@ export interface UnifiedSignalData {
   head_weights: { short: number; swing: number }
   shrink_n0: number
   action_counts: Record<string, number>
+  cap_bucket_counts?: Record<string, { scored: number; buys: number }>
+  liquidity_floor_cr?: number
   engines: UnifiedEngineRow[]
   correlations: Array<{ a: string; b: string; rho: number; n: number }>
   champion: UnifiedChampion

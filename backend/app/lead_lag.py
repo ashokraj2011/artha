@@ -41,24 +41,18 @@ _MATRIX_MEM: dict[str, Any] = {}
 
 
 def _build_universe_meta() -> dict[str, dict[str, Any]]:
+    """NIFTY 500 (Large + Mid + Small caps) + Young Niche radar + all holdings. Shared by Lead-Lag, SDE & Global Echo."""
+    from .model_universe import get_model_universe
+
     meta: dict[str, dict[str, Any]] = {}
-    for s in get_universe_stocks("nifty100"):
-        sym = s["symbol"].upper()
+    for sym, m in get_model_universe().items():
         meta[sym] = {
-            "name": s.get("company_name") or sym,
-            "sector": s.get("industry") or "NIFTY 100",
-            "tier": s.get("index_tier") or "NIFTY 100",
-            "owned": False,
+            "name": m["name"],
+            "sector": m["sector"],
+            "tier": m["tier"],
+            "cap_bucket": m["cap_bucket"],
+            "owned": bool(m["owned"]),
         }
-    for yr in YOUNG_NICHE_RADAR:
-        sym = yr["symbol"].upper()
-        if sym not in meta:
-            meta[sym] = {
-                "name": yr["name"],
-                "sector": yr["sector"],
-                "tier": "Young Niche",
-                "owned": False,
-            }
 
     pf_snap = get_portfolio_snapshot()
     pf_items = (pf_snap.get("job") or {}).get("items") or []
@@ -71,6 +65,7 @@ def _build_universe_meta() -> dict[str, dict[str, Any]]:
                     "name": ph.get("company_name") or ph.get("instrument") or sym,
                     "sector": ph.get("sector") or "Portfolio",
                     "tier": ph.get("index_tier") or "Portfolio",
+                    "cap_bucket": "Micro",
                     "owned": True,
                 }
             else:

@@ -177,7 +177,7 @@ export function MfRadarPanel({ onSelectStock }: MfRadarPanelProps) {
               </div>
               <p className="mt-0.5 max-w-3xl text-xs text-slate-400">
                 Track which Mutual Fund houses (SBI, HDFC, Nippon, ICICI Pru, Kotak, Motilal Oswal, Quant, Parag Parikh...) are{' '}
-                <span className="text-emerald-300">entering stocks NEW</span>, hiking stakes, or quietly exiting — across your entire portfolio + NIFTY 100.
+                <span className="text-emerald-300">entering stocks NEW</span>, hiking stakes, or quietly exiting — across your entire portfolio + NIFTY 500 (large, mid & small caps).
               </p>
             </div>
           </div>
@@ -216,7 +216,7 @@ export function MfRadarPanel({ onSelectStock }: MfRadarPanelProps) {
               <RefreshCw className={`h-3.5 w-3.5 ${scanJob?.status === 'running' ? 'animate-spin' : ''}`} />
               {scanJob?.status === 'running'
                 ? `Scanning ${scanJob.completed}/${scanJob.total}...`
-                : 'Scan Portfolio + NIFTY 100'}
+                : 'Scan Portfolio + NIFTY 500'}
             </button>
           </div>
         </div>
@@ -529,7 +529,7 @@ export function MfRadarPanel({ onSelectStock }: MfRadarPanelProps) {
                 {filteredFresh.length === 0 && (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-xs text-slate-500">
-                      No matching fresh MF entries in current cache — click "Scan Portfolio + NIFTY 100" above to pull fresh SEBI disclosures.
+                      No matching fresh MF entries in current cache — click "Scan Portfolio + NIFTY 500" above to pull fresh SEBI disclosures.
                     </td>
                   </tr>
                 )}
@@ -715,7 +715,7 @@ export function MfRadarPanel({ onSelectStock }: MfRadarPanelProps) {
                 </div>
               ))}
               {data.portfolio_buying.length === 0 && (
-                <div className="py-6 text-center text-xs text-slate-500">Click "Scan Portfolio + NIFTY 100" above to populate all 85 holdings.</div>
+                <div className="py-6 text-center text-xs text-slate-500">Click "Scan Portfolio + NIFTY 500" above to populate all 85 holdings.</div>
               )}
             </div>
           </div>

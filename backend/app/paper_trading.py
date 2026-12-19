@@ -52,6 +52,16 @@ MAX_POSITIONS = 10
 MAX_NEW_PER_DAY = 3
 LEDGER_TOP_N = 10
 COST_PER_SIDE = 0.00125
+
+
+def _cost_side(symbol: str) -> float:
+    """Per-side cost by cap bucket: Large 0.125%, Mid 0.15%, Small 0.20%, Micro 0.25% (impact + spread)."""
+    try:
+        from .model_universe import cost_per_side
+
+        return cost_per_side(symbol)
+    except Exception:
+        return COST_PER_SIDE
 DEFAULT_MAX_HOLD = 20
 BENCHMARK_SYMBOL = "NIFTYBEES"
 LEDGER_HORIZONS = (1, 3, 5, 10, 20)
@@ -282,7 +292,7 @@ def _fill_pending(strat: dict[str, Any], d: str, bars: dict[str, Any]) -> None:
         else:
             fill_px = open_p
         alloc = min(START_CAPITAL * POSITION_SIZE_PCT, strat["cash"])
-        cost_ps = fill_px * (1.0 + COST_PER_SIDE)
+        cost_ps = fill_px * (1.0 + _cost_side(o["symbol"]))
         qty = int(alloc // cost_ps)
         if qty < 1:
             strat["cancelled_count"] = int(strat.get("cancelled_count", 0)) + 1
@@ -334,7 +344,7 @@ def _check_exits(strat: dict[str, Any], d: str, bars: dict[str, Any]) -> None:
             still_open.append(p)
             continue
 
-        proceeds = p["qty"] * exit_px * (1.0 - COST_PER_SIDE)
+        proceeds = p["qty"] * exit_px * (1.0 - _cost_side(p["symbol"]))
         invested = p["qty"] * p["cost_per_share"]
         pnl = proceeds - invested
         strat["cash"] += proceeds
@@ -658,6 +668,11 @@ def _build_candidates(signal_date: Optional[str] = None) -> tuple[dict[str, list
 
 def _queue_orders(state: dict[str, Any], cands: dict[str, list[dict[str, Any]]], signal_date: str) -> dict[str, int]:
     queued: dict[str, int] = {}
+    try:
+        from .model_universe import liquidity_check
+    except Exception:
+        liquidity_check = None  # type: ignore[assignment]
+    illiquid_skipped: dict[str, int] = {}
     for sid in STRATEGY_IDS:
         strat = state["strategies"][sid]
         busy = {p["symbol"] for p in strat["positions"]} | {o["symbol"] for o in strat["pending"]}
@@ -667,6 +682,10 @@ def _queue_orders(state: dict[str, Any], cands: dict[str, list[dict[str, Any]]],
             if n_new >= min(MAX_NEW_PER_DAY, slots):
                 break
             if c["symbol"] in busy:
+                continue
+            if liquidity_check is not None and not liquidity_check(c["symbol"])[0]:
+                # Still graded in the Signal Ledger below, but never traded: median turnover < Rs 10 Cr/day
+                illiquid_skipped[sid] = illiquid_skipped.get(sid, 0) + 1
                 continue
             strat["pending"].append({
                 **c,
@@ -697,6 +716,8 @@ def _queue_orders(state: dict[str, Any], cands: dict[str, list[dict[str, Any]]],
             })
     if len(state["ledger"]) > LEDGER_CAP:
         state["ledger"] = state["ledger"][-LEDGER_CAP:]
+    if illiquid_skipped:
+        queued["_illiquid_skipped"] = sum(illiquid_skipped.values())
     return queued
 
 
@@ -1171,6 +1192,8 @@ def get_paper_dashboard() -> dict[str, Any]:
             "max_positions": MAX_POSITIONS,
             "max_new_per_day": MAX_NEW_PER_DAY,
             "cost_round_trip_pct": COST_PER_SIDE * 200,
+            "cost_model": "Large 0.25% / Mid 0.30% / Small 0.40% / Micro 0.50% round trip",
+            "liquidity_floor_cr": 10.0,
             "fill": "Next session open",
             "default_max_hold": DEFAULT_MAX_HOLD,
         },
