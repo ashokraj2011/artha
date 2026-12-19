@@ -1,5 +1,16 @@
 import logging
+import resource
 from typing import Optional
+
+# NIFTY 500 engines download ~500 tickers in parallel (sockets + yfinance tz cache + SQLite);
+# macOS launchd defaults to 256 open files, which caused 'unable to open database file'. Raise the soft limit.
+try:
+    _soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    _target = 8192 if _hard == resource.RLIM_INFINITY else min(8192, _hard)
+    if _soft < _target:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (_target, _hard))
+except Exception:
+    pass
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware

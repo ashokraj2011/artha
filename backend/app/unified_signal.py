@@ -42,6 +42,7 @@ SHRINK_N0 = 150.0          # prior strength (pseudo-observations) before live ev
 HEAD_WEIGHTS = {"short": 0.35, "swing": 0.65}
 MAX_ENGINE_WEIGHT = 0.40
 SCORE_GAIN = 2.2
+AUS_K = 0.45
 MIN_ENGINES = 4
 CHAMPION_MIN_DATES = 8
 CHAMPION_MIN_ROWS = 300
@@ -175,9 +176,21 @@ def _engine_registry() -> list[dict[str, Any]]:
 # 2-5. Standardisation, live evidence, weighting, de-correlation
 # ---------------------------------------------------------------------------
 
-def _robust_z(values: dict[str, float]) -> dict[str, float]:
+def _robust_z(values: dict[str, float], buckets: Optional[dict[str, str]] = None) -> dict[str, float]:
+    """Robust (median/MAD) z-score. With `buckets`, standardise WITHIN each cap bucket (size-neutral):
+    small caps are compared with small caps, so volatility-driven scale differences don't bias rankings."""
     if len(values) < 8:
         return {}
+    if buckets:
+        groups: dict[str, dict[str, float]] = {}
+        for k, v in values.items():
+            b = buckets.get(k, "Small")
+            groups.setdefault("Small" if b == "Micro" else b, {})[k] = v
+        if all(len(g) >= 20 for g in groups.values()) and len(groups) > 1:
+            out: dict[str, float] = {}
+            for g in groups.values():
+                out.update(_robust_z(g))
+            return out
     arr = np.array(list(values.values()), dtype=float)
     med = float(np.median(arr))
     mad = float(np.median(np.abs(arr - med))) * 1.4826
@@ -250,6 +263,10 @@ def compute_unified_signal(force_refresh: bool = False) -> dict[str, Any]:
     for key, lk in (("omni_ml_latest_v1", "items"), ("fluid_dynamics_v1", "stocks"), ("sde_lab_v1", "stocks"),
                     ("volume_pulse_3d_v1", "stocks"), ("neural_pattern_v1", "stocks"), ("genetic_alpha_v1", "stocks")):
         sym_pool |= {r["symbol"].upper() for r in _rows(key, lk)}
+    from .model_universe import get_cap_bucket_map
+
+    _bmap = get_cap_bucket_map()
+    size_buckets = {s: _bmap.get(s, "Micro") for s in sym_pool}
     for e in engines:
         e["_raw"] = {}
         for s in sym_pool:
@@ -259,7 +276,7 @@ def compute_unified_signal(force_refresh: bool = False) -> dict[str, Any]:
                 v = None
             if v is not None:
                 e["_raw"][s] = float(v)
-        e["_z"] = _robust_z(e["_raw"])
+        e["_z"] = _robust_z(e["_raw"], size_buckets)
         universe |= set(e["_z"].keys())
 
     # Evidence weights (shrunk IC x trust)
@@ -464,8 +481,12 @@ def compute_unified_signal(force_refresh: bool = False) -> dict[str, Any]:
             "committee_composite": (comm_map.get(sym) or {}).get("composite"),
             "contributions": contribs[:14],
             "tilts": [{k: v for k, v in t.items() if k != "value"} for t in tilts],
+            "_combined": combined,
+            "_short_raw": heads.get("short", 0.0),
+            "_swing_raw": heads.get("swing", 0.0),
         })
 
+    _finalize_scores(stocks)
     stocks.sort(key=lambda s: (-int(s["action"] in ("Strong Buy", "Buy")), -s["aus"]))
     champ = get_portfolio_state(AUS_CHAMPION_KEY) or {}
     engines_out = [
@@ -504,6 +525,59 @@ def compute_unified_signal(force_refresh: bool = False) -> dict[str, Any]:
     }
     save_portfolio_state(AUS_CACHE_KEY, payload)
     return payload
+
+
+def _robust_sigma(vals: list[float]) -> float:
+    arr = np.array(vals, dtype=float)
+    if arr.size < 10:
+        return 0.15
+    mad = float(np.median(np.abs(arr - np.median(arr)))) * 1.4826
+    return mad if mad > 1e-6 else (float(np.std(arr)) or 0.15)
+
+
+def _finalize_scores(stocks: list[dict[str, Any]]) -> None:
+    """Standardise AUS so its meaning is stable whatever the universe size:
+    AUS = 50 + 50·tanh(K · combined / σ), σ = robust cross-sectional spread of `combined`.
+    With K = 0.45: +1σ ≈ 71, +1.6σ ≈ 81, −1σ ≈ 29. Action thresholds are set on this standardised scale."""
+    if not stocks:
+        return
+    sig_c = _robust_sigma([s["_combined"] for s in stocks])
+    sig_s = _robust_sigma([s["_short_raw"] for s in stocks])
+    sig_w = _robust_sigma([s["_swing_raw"] for s in stocks])
+    for s in stocks:
+        g = AUS_K / sig_c
+        aus = round(float(np.clip(50.0 + 50.0 * math.tanh(g * s["_combined"]), 1.0, 99.0)), 1)
+        short_sc = round(50.0 + 50.0 * math.tanh(AUS_K / sig_s * s["_short_raw"]), 1)
+        swing_sc = round(50.0 + 50.0 * math.tanh(AUS_K / sig_w * s["_swing_raw"]), 1)
+        scale = g / SCORE_GAIN
+        for c in s["contributions"]:
+            c["points"] = round(c["points"] * scale, 1)
+        for t in s["tilts"]:
+            t["points"] = round(t["points"] * scale, 1)
+        s["contributions"].sort(key=lambda c: -abs(c["points"]))
+        conv = s["conviction"]
+        gates = s["gates"]
+        if gates:
+            action = (
+                "Vetoed" if any("Shock" in x for x in gates)
+                else "IPS Excluded" if any("IPS" in x for x in gates)
+                else "Illiquid"
+            )
+        elif aus >= 80 and conv >= 0.55 and swing_sc >= 64 and short_sc >= 45:
+            action = "Strong Buy"
+        elif aus >= 70 and conv >= 0.45 and swing_sc >= 58:
+            action = "Buy"
+        elif aus >= 70 and swing_sc < 58:
+            action = "Short-Term Pop Only"
+        elif aus >= 40:
+            action = "Neutral"
+        elif aus >= 30:
+            action = "Weak"
+        else:
+            action = "Avoid"
+        s.update({"aus": aus, "short_score": short_sc, "swing_score": swing_sc, "action": action})
+        for k in ("_combined", "_short_raw", "_swing_raw"):
+            s.pop(k, None)
 
 
 def get_unified_map() -> dict[str, dict[str, Any]]:
