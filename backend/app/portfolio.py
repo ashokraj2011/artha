@@ -706,15 +706,60 @@ def get_portfolio_snapshot() -> dict[str, Any]:
     }
 
 
+HOLDINGS_DEPENDENT_CACHE_KEYS: tuple[str, ...] = (
+    "latest_analysis",
+    "portfolio_sell_plan_v1",
+    "portfolio_cfa_risk_v1",
+    "portfolio_quant_lab_v1",
+    "committee_review_v1",
+    "unified_signal_v1",
+    "live_shock_radar_v1",
+    "omni_ml_latest_v1",
+)
+
+
+def invalidate_holdings_dependent_caches(warm_fast_engines: bool = True) -> list[str]:
+    """Clear all portfolio-dependent derived caches whenever holdings change,
+    preserving learned model weights, paper trading, alerts, and historical ledgers.
+    Optionally warms fast composite engines (Unified Signal & Committee) in the background.
+    """
+    cleared: list[str] = []
+    for key in HOLDINGS_DEPENDENT_CACHE_KEYS:
+        save_portfolio_state(key, None)
+        cleared.append(key)
+
+    if warm_fast_engines:
+        def _warm() -> None:
+            try:
+                from .unified_signal import compute_unified_signals
+                compute_unified_signals(force_refresh=True)
+            except Exception as exc:
+                logger.warning("Background AUS warm after holdings update failed: %s", exc)
+            try:
+                from .committee import run_committee_review
+                run_committee_review(force_refresh=True)
+            except Exception as exc:
+                logger.warning("Background Committee warm after holdings update failed: %s", exc)
+
+        threading.Thread(target=_warm, daemon=True, name="holdings-cache-warm").start()
+
+    return cleared
+
+
 def import_portfolio_text(raw_text: str) -> dict[str, Any]:
     parsed = parse_holdings_text(raw_text)
     if not parsed:
         raise ValueError("Could not parse any valid holdings rows. Paste tab- or comma-separated Kite holdings.")
+    prev = get_portfolio_state("holdings") or []
+    prev_syms = {str(h.get("symbol", "")).upper() for h in prev}
+    new_syms = {str(h.get("symbol", "")).upper() for h in parsed}
     save_portfolio_state("holdings", parsed)
-    # Clear stale analysis so user runs fresh analysis on updated holdings
-    save_portfolio_state("latest_analysis", None)
+    cleared = invalidate_holdings_dependent_caches(warm_fast_engines=True)
     return {
         "imported_count": len(parsed),
+        "added_symbols": sorted(new_syms - prev_syms)[:20],
+        "removed_symbols": sorted(prev_syms - new_syms)[:20],
+        "invalidated_caches": cleared,
         "summary": _build_portfolio_summary(parsed),
     }
 

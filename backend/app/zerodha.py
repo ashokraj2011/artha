@@ -347,16 +347,10 @@ def sync_zerodha_holdings() -> dict[str, Any]:
     added = sorted(new_syms - prev_syms)
     removed = sorted(prev_syms - new_syms)
 
-    # Save live synced holdings & invalidate stale derived caches
+    # Save live synced holdings & invalidate all derived caches across Artha
     save_portfolio_state("holdings", final_holdings)
-    for stale_key in (
-        "latest_analysis",
-        "portfolio_sell_plan_v1",
-        "portfolio_cfa_risk_v1",
-        "portfolio_quant_lab_v1",
-        "omni_ml_latest_v1",
-    ):
-        save_portfolio_state(stale_key, None)
+    from .portfolio import invalidate_holdings_dependent_caches
+    invalidate_holdings_dependent_caches(warm_fast_engines=True)
 
     total_inv = round(sum(x["invested"] for x in final_holdings), 2)
     total_val = round(sum(x["cur_val"] for x in final_holdings), 2)

@@ -802,7 +802,7 @@ export function PortfolioSection({
               <div>
                 <h3 className="text-base font-bold text-white">Update Portfolio Holdings</h3>
                 <p className="text-xs text-slate-400">
-                  Copy &amp; paste your Zerodha Kite holdings table (tab- or comma-separated)
+                  Upload Zerodha Kite CSV or paste holdings — automatically refreshes Portfolio, Unified Signal, Committee, Shock Radar, CIO &amp; Risk metrics
                 </p>
               </div>
               <button
