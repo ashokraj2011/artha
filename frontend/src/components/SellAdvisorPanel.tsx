@@ -83,6 +83,14 @@ export function SellAdvisorPanel({
                   AI Scored ({data.ml_scored_count} stocks)
                 </span>
               )}
+              {summary && (
+                <span
+                  title="Combined cash from Exit/Rotate + Book Partial + Clean Dust"
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-emerald-200"
+                >
+                  Total Rotatable Cash: {fmtLakhs(summary.total_freed_capital)}
+                </span>
+              )}
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
               Links our trained AI rebound model + oversold bottom detector to prevent panic-selling at bottoms while
@@ -183,8 +191,8 @@ export function SellAdvisorPanel({
               <span className="text-xl font-extrabold text-white">{summary.clean_dust_count}</span>
               <span className="text-xs font-semibold text-slate-300">{fmtLakhs(summary.clean_dust_capital)} total</span>
             </div>
-            <div className="mt-0.5 font-mono-num text-[10px] text-emerald-300">
-              Total rotatable cash: {fmtLakhs(summary.total_freed_capital)}
+            <div className="mt-0.5 text-[10px] text-slate-400">
+              {summary.clean_dust_count === 0 ? 'No tiny < ₹10k tail holdings' : 'Sub-₹10k tail positions to sweep'}
             </div>
           </button>
         </div>
