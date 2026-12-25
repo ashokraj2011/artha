@@ -41,6 +41,7 @@ from typing import Any, Optional
 import requests
 
 from .cache import get_cached_fundamental, get_portfolio_state, save_portfolio_state
+from .fii_quality import analyze_fii_holders
 from .universe import get_universe_stocks
 
 logger = logging.getLogger(__name__)
@@ -278,7 +279,7 @@ def fetch_stock_mf_holdings(symbol: str, force_refresh: bool = False) -> dict[st
     sym = symbol.strip().upper().replace(".NS", "").replace(".BO", "")
     store = _load_store()
     cached = store.get(sym)
-    if not force_refresh and isinstance(cached, dict) and cached.get("fetched_ts"):
+    if not force_refresh and isinstance(cached, dict) and cached.get("fetched_ts") and "fii_quality_grade" in cached:
         if (time.time() - float(cached["fetched_ts"])) < STOCK_TTL_SEC:
             return cached
 
@@ -343,8 +344,23 @@ def fetch_stock_mf_holdings(symbol: str, force_refresh: bool = False) -> dict[st
         raw = r2.json() if r2.status_code == 200 else {}
     except Exception:
         raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
 
-    if not isinstance(raw, dict) or not raw:
+    try:
+        r3 = requests.get(
+            f"https://www.screener.in/api/3/{cid}/investors/foreign_institutions/quarterly/",
+            headers={"User-Agent": UA, "X-Requested-With": "XMLHttpRequest", "Referer": page_url},
+            timeout=12,
+        )
+        raw_fii = r3.json() if r3.status_code == 200 else {}
+    except Exception:
+        raw_fii = {}
+    if not isinstance(raw_fii, dict):
+        raw_fii = {}
+
+    if not raw and not raw_fii:
+        fii_empty = analyze_fii_holders({}, "", "", active_mf_total_pct=0.0, parse_pct_fn=_parse_pct)
         rec = {
             "symbol": sym,
             "name": comp_name,
@@ -363,17 +379,19 @@ def fetch_stock_mf_holdings(symbol: str, force_refresh: bool = False) -> dict[st
             "exit_count": 0,
             "houses": [],
             "schemes": [],
+            **fii_empty,
         }
         _save_stock_record(sym, rec)
         return rec
 
-    # Collect all quarter headers across the DII table
+    # Collect all quarter headers across BOTH DII and FII tables
     all_q: set[str] = set()
-    for val_map in raw.values():
-        if isinstance(val_map, dict):
-            for k in val_map.keys():
-                if k != "setAttributes" and _quarter_sort_key(k) != (0, 0):
-                    all_q.add(k)
+    for tbl in (raw, raw_fii):
+        for val_map in tbl.values():
+            if isinstance(val_map, dict):
+                for k in val_map.keys():
+                    if k != "setAttributes" and _quarter_sort_key(k) != (0, 0):
+                        all_q.add(k)
     quarters = sorted(all_q, key=_quarter_sort_key)
     latest_q = quarters[-1] if quarters else ""
     prev_q = quarters[-2] if len(quarters) >= 2 else ""
@@ -461,6 +479,10 @@ def fetch_stock_mf_holdings(symbol: str, force_refresh: bool = False) -> dict[st
     act_tot = round(sum(s["curr_pct"] for s in schemes_out if not s["is_passive_or_arb"]), 2)
     act_prev = round(sum(s["prev_pct"] for s in schemes_out if not s["is_passive_or_arb"]), 2)
 
+    fii_info = analyze_fii_holders(
+        raw_fii, latest_q, prev_q, active_mf_total_pct=act_tot, parse_pct_fn=_parse_pct
+    )
+
     rec = {
         "symbol": sym,
         "name": comp_name,
@@ -481,6 +503,7 @@ def fetch_stock_mf_holdings(symbol: str, force_refresh: bool = False) -> dict[st
         "exit_count": sum(1 for h in houses_out if h["is_exit"]),
         "houses": houses_out,
         "schemes": schemes_out[:25],
+        **fii_info,
     }
     _save_stock_record(sym, rec)
     return rec
@@ -652,6 +675,10 @@ def get_mf_radar_dashboard(include_news: bool = True) -> dict[str, Any]:
     fresh_entries: list[dict[str, Any]] = []
     stock_rows: list[dict[str, Any]] = []
     amc_agg: dict[str, dict[str, Any]] = {}
+    fii_house_agg: dict[str, dict[str, Any]] = {}
+    fii_fresh_entries: list[dict[str, Any]] = []
+    fii_shell_warnings: list[dict[str, Any]] = []
+    fii_indexed_count = 0
 
     for sym, rec in store.items():
         if not isinstance(rec, dict) or not rec.get("found"):
@@ -707,8 +734,93 @@ def get_mf_radar_dashboard(include_news: bool = True) -> dict[str, Any]:
                 {"amc": x["amc"], "prev_pct": x["prev_pct"], "curr_pct": x["curr_pct"], "chg": x["chg"], "is_exit": x.get("is_exit", False)}
                 for x in (exit_houses + trimmed_houses)[:5]
             ],
+            "fii_quality_grade": rec.get("fii_quality_grade") or None,
+            "shell_risk_flag": bool(rec.get("shell_risk_flag", False)),
+            "shell_risk_reason": rec.get("shell_risk_reason") or "",
+            "tier1_fii_pct": float(rec.get("tier1_fii_pct") or 0.0),
+            "tier1_fii_qoq": float(rec.get("tier1_fii_qoq") or 0.0),
+            "sovereign_fii_pct": float(rec.get("sovereign_fii_pct") or 0.0),
+            "passive_fii_pct": float(rec.get("passive_fii_pct") or 0.0),
+            "odi_fii_pct": float(rec.get("odi_fii_pct") or 0.0),
+            "unverified_fii_pct": float(rec.get("unverified_fii_pct") or 0.0),
+            "tier1_fii_fresh_count": int(rec.get("tier1_fii_fresh_count") or 0),
+            "top_tier1_fiis": [
+                {
+                    "house": fh.get("house"),
+                    "name": fh.get("name"),
+                    "tier": fh.get("tier"),
+                    "tier_label": fh.get("tier_label"),
+                    "curr_pct": fh.get("curr_pct"),
+                    "chg": fh.get("chg"),
+                    "is_new": fh.get("is_new", False),
+                }
+                for fh in (rec.get("fii_holders") or [])
+                if fh.get("tier") in ("tier1_sovereign", "tier1_active")
+            ][:5],
+            "unverified_fiis": [
+                {
+                    "house": fh.get("house"),
+                    "name": fh.get("name"),
+                    "curr_pct": fh.get("curr_pct"),
+                    "chg": fh.get("chg"),
+                    "is_shell_hint": fh.get("is_shell_hint", False),
+                }
+                for fh in (rec.get("fii_holders") or [])
+                if fh.get("tier") == "unverified_offshore" and float(fh.get("curr_pct") or 0) > 0
+            ][:5],
         }
         stock_rows.append(stock_obj)
+
+        if "fii_quality_grade" in rec:
+            fii_indexed_count += 1
+        if stock_obj["tier1_fii_fresh_count"] > 0:
+            fii_fresh_entries.append(stock_obj)
+        if stock_obj["shell_risk_flag"]:
+            fii_shell_warnings.append(stock_obj)
+
+        # Populate Reverse Marquee FII House Explorer (Tier-1 Sovereign & Active only)
+        for fh in (rec.get("fii_holders") or []):
+            if fh.get("tier") not in ("tier1_sovereign", "tier1_active"):
+                continue
+            fhouse = str(fh.get("house") or "")
+            if not fhouse:
+                continue
+            fslot = fii_house_agg.setdefault(
+                fhouse,
+                {
+                    "house": fhouse,
+                    "tier": fh.get("tier"),
+                    "tier_label": fh.get("tier_label"),
+                    "stocks_held": 0,
+                    "owned_overlap_count": 0,
+                    "new_entries": [],
+                    "increased": [],
+                    "holdings": [],
+                },
+            )
+            fmove = {
+                "symbol": sym,
+                "name": name,
+                "sector": sector,
+                "owned": owned,
+                "price": price,
+                "verdict": verdict,
+                "prev_pct": fh.get("prev_pct", 0.0),
+                "curr_pct": fh.get("curr_pct", 0.0),
+                "chg": fh.get("chg", 0.0),
+                "is_new": bool(fh.get("is_new", False)),
+                "entity_name": fh.get("name", fhouse),
+                "quarter": rec.get("latest_quarter") or "",
+            }
+            if float(fh.get("curr_pct") or 0) > 0:
+                fslot["stocks_held"] += 1
+                if owned:
+                    fslot["owned_overlap_count"] += 1
+                fslot["holdings"].append(fmove)
+            if fh.get("is_new"):
+                fslot["new_entries"].append(fmove)
+            elif float(fh.get("chg") or 0) >= 0.02:
+                fslot["increased"].append(fmove)
 
         if new_houses:
             fresh_entries.append(stock_obj)
@@ -799,6 +911,36 @@ def get_mf_radar_dashboard(include_news: bool = True) -> dict[str, Any]:
         })
     amc_list.sort(key=lambda a: (-(a["active_new_count"] * 4 + a["new_count"] * 2 + a["increased_count"]), -a["stocks_held"]))
 
+    fii_fresh_entries.sort(
+        key=lambda x: (-x["tier1_fii_fresh_count"], -x["tier1_fii_qoq"], -x["tier1_fii_pct"])
+    )
+    fii_marquee_accum = sorted(
+        [s for s in stock_rows if s["tier1_fii_pct"] > 0 and not s["shell_risk_flag"]],
+        key=lambda x: (-int(x["tier1_fii_qoq"] > 0), -x["tier1_fii_qoq"], -x["tier1_fii_pct"]),
+    )[:35]
+    fii_shell_warnings.sort(key=lambda x: (-int(x["owned"]), -x["unverified_fii_pct"]))
+
+    fii_house_list: list[dict[str, Any]] = []
+    for fhouse, s in fii_house_agg.items():
+        s["new_entries"].sort(key=lambda m: -m["curr_pct"])
+        s["increased"].sort(key=lambda m: -m["chg"])
+        s["holdings"].sort(key=lambda m: (-int(m["is_new"]), -m["curr_pct"]))
+        fii_house_list.append({
+            "house": fhouse,
+            "tier": s["tier"],
+            "tier_label": s["tier_label"],
+            "stocks_held": s["stocks_held"],
+            "new_count": len(s["new_entries"]),
+            "increased_count": len(s["increased"]),
+            "owned_overlap_count": s["owned_overlap_count"],
+            "new_entries": s["new_entries"][:20],
+            "increased": s["increased"][:20],
+            "holdings": s["holdings"][:30],
+        })
+    fii_house_list.sort(
+        key=lambda a: (-(a["new_count"] * 4 + a["increased_count"] * 2 + a["stocks_held"]), a["house"])
+    )
+
     portfolio_covered = sum(1 for sym in hold_map if sym in store and store[sym].get("fetched_ts", 0) > 0)
     news_items = _fetch_monthly_mf_news() if include_news else []
 
@@ -811,12 +953,19 @@ def get_mf_radar_dashboard(include_news: bool = True) -> dict[str, Any]:
         "fresh_entry_stocks_count": len(fresh_entries),
         "active_fresh_entry_stocks_count": sum(1 for s in fresh_entries if s["active_fresh_entry_count"] > 0),
         "amc_count": len(amc_list),
+        "fii_indexed_count": fii_indexed_count,
+        "fii_marquee_count": sum(1 for s in stock_rows if s.get("fii_quality_grade") == "Marquee"),
+        "fii_shell_risk_count": len(fii_shell_warnings),
         "fresh_entries": fresh_entries[:50],
         "top_accumulations": top_accum,
         "top_exits": top_exits,
         "portfolio_buying": portfolio_buying,
         "portfolio_selling": portfolio_selling,
         "amcs": amc_list[:35],
+        "fii_fresh_entries": fii_fresh_entries[:40],
+        "fii_marquee_accum": fii_marquee_accum,
+        "fii_shell_warnings": fii_shell_warnings[:30],
+        "fii_houses": fii_house_list[:35],
         "monthly_news": news_items,
     }
 
@@ -894,7 +1043,7 @@ class MfRadarScanManager:
             reused = 0
             for sym in ordered:
                 c = store.get(sym)
-                if not force_refresh and isinstance(c, dict) and float(c.get("fetched_ts") or 0) > 0 and (now_ts - float(c["fetched_ts"])) < STOCK_TTL_SEC:
+                if not force_refresh and isinstance(c, dict) and float(c.get("fetched_ts") or 0) > 0 and "fii_quality_grade" in c and (now_ts - float(c["fetched_ts"])) < STOCK_TTL_SEC:
                     reused += 1
                 else:
                     to_fetch.append(sym)

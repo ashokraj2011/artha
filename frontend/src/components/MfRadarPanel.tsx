@@ -4,9 +4,12 @@ import {
   ArrowUpRight,
   Building2,
   ExternalLink,
+  Globe,
   Landmark,
   RefreshCw,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   TrendingDown,
   TrendingUp,
@@ -18,7 +21,7 @@ interface MfRadarPanelProps {
   onSelectStock: (symbol: string) => void
 }
 
-type SubTab = 'fresh' | 'amc' | 'portfolio' | 'flows'
+type SubTab = 'fresh' | 'fii' | 'amc' | 'portfolio' | 'flows'
 
 function fmtPct(v: number | null | undefined, digits = 2): string {
   if (v === null || v === undefined || Number.isNaN(v)) return '—'
@@ -35,6 +38,7 @@ export function MfRadarPanel({ onSelectStock }: MfRadarPanelProps) {
   const [activeOnly, setActiveOnly] = useState(true)
   const [ownershipFilter, setOwnershipFilter] = useState<'all' | 'fresh_ideas' | 'owned'>('all')
   const [selectedAmc, setSelectedAmc] = useState<string>('')
+  const [selectedFiiHouse, setSelectedFiiHouse] = useState<string>('')
 
   // Background scan job
   const [scanJob, setScanJob] = useState<MfScanJob | null>(null)
@@ -53,6 +57,9 @@ export function MfRadarPanel({ onSelectStock }: MfRadarPanelProps) {
       if (res.scan_job) setScanJob(res.scan_job)
       if (!selectedAmc && res.amcs.length > 0) {
         setSelectedAmc(res.amcs[0].amc)
+      }
+      if (!selectedFiiHouse && res.fii_houses && res.fii_houses.length > 0) {
+        setSelectedFiiHouse(res.fii_houses[0].house)
       }
       setError(null)
     } catch (err) {
@@ -308,6 +315,18 @@ export function MfRadarPanel({ onSelectStock }: MfRadarPanelProps) {
                     <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono-num text-[10px] font-bold text-emerald-200">
                       Active Equity {stockDetail.active_mf_total_pct}% ({fmtPct(stockDetail.active_mf_qoq_chg)})
                     </span>
+                    {stockDetail.fii_quality_grade && (
+                      <span className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono-num text-[10px] font-bold ${
+                        stockDetail.shell_risk_flag
+                          ? 'border border-rose-500/50 bg-rose-500/20 text-rose-200'
+                          : stockDetail.fii_quality_grade === 'Marquee'
+                            ? 'border border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                            : 'bg-slate-800 text-slate-300'
+                      }`}>
+                        {stockDetail.shell_risk_flag ? <ShieldAlert className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
+                        FII Grade: {stockDetail.fii_quality_grade} (Tier-1 {(stockDetail.tier1_fii_pct ?? 0).toFixed(1)}%)
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -386,6 +405,75 @@ export function MfRadarPanel({ onSelectStock }: MfRadarPanelProps) {
                   </table>
                 </div>
               )}
+
+              {/* Named FII / FPI Quality Breakdown in On-Demand Lookup */}
+              {stockDetail.fii_holders && stockDetail.fii_holders.length > 0 && (
+                <div className="mt-4 border-t border-slate-800 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-cyan-200">
+                      <Globe className="h-3.5 w-3.5" />
+                      SEBI Disclosed Foreign Institutions (≥ 1%) — Reputable vs Offshore Shell Check
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 font-mono-num text-[10px]">
+                      <span className="rounded bg-cyan-500/15 px-2 py-0.5 text-cyan-200">Tier-1 Active/SWF: {(stockDetail.tier1_fii_pct ?? 0).toFixed(1)}%</span>
+                      <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">Passive: {(stockDetail.passive_fii_pct ?? 0).toFixed(1)}%</span>
+                      {(stockDetail.odi_fii_pct ?? 0) > 0 && (
+                        <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-200">ODI/P-Note: {(stockDetail.odi_fii_pct ?? 0).toFixed(1)}%</span>
+                      )}
+                      {(stockDetail.unverified_fii_pct ?? 0) > 0 && (
+                        <span className="rounded bg-rose-500/15 px-2 py-0.5 text-rose-200">Unverified: {(stockDetail.unverified_fii_pct ?? 0).toFixed(1)}%</span>
+                      )}
+                    </div>
+                  </div>
+                  {stockDetail.shell_risk_flag && stockDetail.shell_risk_reason && (
+                    <div className="mt-2 rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-1.5 text-[11px] font-semibold text-rose-200">
+                      Shell-FPI Warning: {stockDetail.shell_risk_reason}
+                    </div>
+                  )}
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                          <th className="py-1.5 pr-2">FII House</th>
+                          <th className="py-1.5 px-2">Exact SEBI Entity Name</th>
+                          <th className="py-1.5 px-2">Quality Tier</th>
+                          <th className="py-1.5 px-2 text-right">Prev %</th>
+                          <th className="py-1.5 px-2 text-right">Curr %</th>
+                          <th className="py-1.5 pl-2 text-right">QoQ Δ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {stockDetail.fii_holders.map((fh, idx) => (
+                          <tr key={`${fh.name}-${idx}`}>
+                            <td className="py-1.5 pr-2 font-bold text-slate-100">{fh.house}</td>
+                            <td className="py-1.5 px-2 text-slate-300">{fh.name}</td>
+                            <td className="py-1.5 px-2">
+                              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                fh.tier === 'tier1_sovereign'
+                                  ? 'bg-emerald-500/20 text-emerald-200'
+                                  : fh.tier === 'tier1_active'
+                                    ? 'bg-cyan-500/20 text-cyan-200'
+                                    : fh.tier === 'passive_index'
+                                      ? 'bg-slate-800 text-slate-300'
+                                      : fh.tier === 'pnote_odi'
+                                        ? 'bg-amber-500/20 text-amber-200'
+                                        : 'bg-rose-500/20 text-rose-200'
+                              }`}>
+                                {fh.tier_label}
+                              </span>
+                            </td>
+                            <td className="py-1.5 px-2 text-right font-mono-num text-slate-400">{fh.prev_pct.toFixed(2)}%</td>
+                            <td className="py-1.5 px-2 text-right font-mono-num font-bold text-white">{fh.curr_pct.toFixed(2)}%</td>
+                            <td className={`py-1.5 pl-2 text-right font-mono-num font-bold ${fh.chg > 0 ? 'text-emerald-300' : fh.chg < 0 ? 'text-rose-300' : 'text-slate-400'}`}>
+                              {fmtPct(fh.chg)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -396,6 +484,7 @@ export function MfRadarPanel({ onSelectStock }: MfRadarPanelProps) {
         <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-800 bg-slate-900/70 p-1 text-xs font-bold">
           {([
             ['fresh', `Fresh Entries (NEW) (${data?.fresh_entry_stocks_count ?? 0})`, Sparkles],
+            ['fii', `Reputable FIIs & Shell Guard (${data?.fii_marquee_count ?? 0} Marquee${(data?.fii_shell_risk_count ?? 0) > 0 ? ` · ${data?.fii_shell_risk_count} Shell` : ''})`, Globe],
             ['amc', `By Fund House (${data?.amc_count ?? 0} AMCs)`, Building2],
             ['portfolio', `My Portfolio MFs (${(data?.portfolio_buying.length ?? 0) + (data?.portfolio_selling.length ?? 0)})`, TrendingUp],
             ['flows', 'Top Accumulations, Exits & Monthly News', TrendingDown],
@@ -827,6 +916,222 @@ export function MfRadarPanel({ onSelectStock }: MfRadarPanelProps) {
                   </a>
                 ))}
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: REPUTABLE FIIs & SHELL-FPI DETECTOR */}
+      {tab === 'fii' && data && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-cyan-500/30 bg-[#0A1324] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-extrabold text-white">
+                  <ShieldCheck className="h-4 w-4 text-cyan-300" />
+                  Reputable FII Tracker &amp; Shell-FPI Detector
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Filters out opaque Mauritius/Cayman shell FPIs &amp; P-Note/ODI desks — tracks only Sovereign Wealth Funds (GIC, Norges Bank, ADIA, CPPIB) and Tier-1 Global Long-Only FIIs (Capital Group, Fidelity, T. Rowe Price, First Sentier, Amansa, Nalanda).
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 font-mono-num text-[11px]">
+                <span className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-cyan-200">
+                  FII Audited: {data.fii_indexed_count ?? 0} stocks
+                </span>
+                <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-200">
+                  Marquee Grade: {data.fii_marquee_count ?? 0}
+                </span>
+                <span className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-rose-200">
+                  Shell-Risk Flagged: {data.fii_shell_risk_count ?? 0}
+                </span>
+              </div>
+            </div>
+
+            {(data.fii_indexed_count ?? 0) === 0 && (
+              <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-200">
+                Click <strong>Scan All Portfolio + N500</strong> above (or look up any stock symbol in the search box) to populate live SEBI FII entity classifications.
+              </div>
+            )}
+          </div>
+
+          {/* Shell-FPI Red-Flag Warnings */}
+          {(data.fii_shell_warnings?.length ?? 0) > 0 && (
+            <div className="rounded-2xl border border-rose-500/35 bg-rose-950/15 p-5">
+              <h4 className="flex items-center gap-2 text-sm font-extrabold text-rose-200">
+                <ShieldAlert className="h-4 w-4 text-rose-400" />
+                Shell-FPI / Unverified Offshore Warnings ({data.fii_shell_warnings?.length})
+              </h4>
+              <p className="mt-0.5 text-[11px] text-rose-200/75">
+                High unverified offshore FPI holding with zero/minimal Tier-1 FII &amp; Domestic MF validation — automatically penalized in Unified Signal (AUS).
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
+                {data.fii_shell_warnings?.map((s) => (
+                  <div key={s.symbol} className="rounded-xl border border-rose-500/30 bg-slate-950/75 p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <button onClick={() => handleLookupStock(s.symbol)} className="font-black text-white hover:text-rose-300">
+                          {s.symbol}
+                        </button>
+                        {s.owned && <span className="ml-1.5 rounded bg-rose-500/25 px-1.5 py-0.5 text-[9px] font-bold text-rose-200">YOU HOLD</span>}
+                        <span className="ml-2 text-[10px] text-slate-400">{s.sector}</span>
+                      </div>
+                      <span className="font-mono-num text-[11px] font-bold text-rose-300">
+                        Unverified {(s.unverified_fii_pct ?? 0).toFixed(1)}% · Tier-1 {(s.tier1_fii_pct ?? 0).toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[11px] text-rose-200/80">{s.shell_risk_reason}</div>
+                    {(s.unverified_fiis?.length ?? 0) > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {s.unverified_fiis?.map((u, idx) => (
+                          <span key={idx} className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-200">
+                            {u.house} ({u.curr_pct.toFixed(1)}%)
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Tier-1 Marquee FII Fresh Entries & Top Marquee Holdings */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-2xl border border-slate-800 bg-[#0C1324] p-5">
+              <h4 className="flex items-center gap-2 text-sm font-extrabold text-white">
+                <Sparkles className="h-4 w-4 text-emerald-400" />
+                Tier-1 Marquee FII Fresh Entries ({data.fii_fresh_entries?.length ?? 0})
+              </h4>
+              <div className="mt-3 space-y-2">
+                {(data.fii_fresh_entries?.length ?? 0) === 0 ? (
+                  <div className="text-xs text-slate-500">No new Tier-1 FII ≥1% entries indexed yet — run a scan or lookup stocks above.</div>
+                ) : (
+                  data.fii_fresh_entries?.slice(0, 15).map((s) => (
+                    <div key={s.symbol} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <button onClick={() => handleLookupStock(s.symbol)} className="font-black text-white hover:text-cyan-300">
+                            {s.symbol}
+                          </button>
+                          {s.owned && <span className="ml-1.5 rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200">OWNED</span>}
+                          <span className="ml-2 text-[10px] text-slate-400">{s.sector}</span>
+                        </div>
+                        <span className="font-mono-num text-[11px] font-bold text-emerald-300">
+                          Tier-1 {(s.tier1_fii_pct ?? 0).toFixed(1)}% ({fmtPct(s.tier1_fii_qoq)})
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {s.top_tier1_fiis?.map((f, idx) => (
+                          <span key={idx} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            f.is_new ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200' : 'bg-cyan-500/10 text-cyan-200'
+                          }`}>
+                            {f.is_new ? 'NEW: ' : ''}{f.house} ({f.curr_pct.toFixed(1)}%)
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-[#0C1324] p-5">
+              <h4 className="flex items-center gap-2 text-sm font-extrabold text-white">
+                <ArrowUpRight className="h-4 w-4 text-cyan-400" />
+                Top Marquee FII Conviction Stocks ({data.fii_marquee_accum?.length ?? 0})
+              </h4>
+              <div className="mt-3 space-y-2">
+                {(data.fii_marquee_accum?.length ?? 0) === 0 ? (
+                  <div className="text-xs text-slate-500">No Marquee FII stocks indexed yet.</div>
+                ) : (
+                  data.fii_marquee_accum?.slice(0, 15).map((s) => (
+                    <div key={s.symbol} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <button onClick={() => handleLookupStock(s.symbol)} className="font-black text-white hover:text-cyan-300">
+                            {s.symbol}
+                          </button>
+                          {s.owned && <span className="ml-1.5 rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200">OWNED</span>}
+                          <span className="ml-2 text-[10px] text-slate-400">Active MF {s.active_mf_total_pct.toFixed(1)}%</span>
+                        </div>
+                        <span className={`font-mono-num text-[11px] font-bold ${(s.tier1_fii_qoq ?? 0) >= 0 ? 'text-emerald-300' : 'text-amber-300'}`}>
+                          Tier-1 {(s.tier1_fii_pct ?? 0).toFixed(1)}% ({fmtPct(s.tier1_fii_qoq)})
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {s.top_tier1_fiis?.slice(0, 4).map((f, idx) => (
+                          <span key={idx} className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200">
+                            {f.house} ({f.curr_pct.toFixed(1)}%)
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Reverse Marquee FII House Explorer */}
+          {(data.fii_houses?.length ?? 0) > 0 && (
+            <div className="rounded-2xl border border-slate-800 bg-[#0C1324] p-5">
+              <h4 className="flex items-center gap-2 text-sm font-extrabold text-white">
+                <Landmark className="h-4 w-4 text-cyan-300" />
+                By Marquee FII / Sovereign Wealth Fund ({data.fii_houses?.length} Houses)
+              </h4>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {data.fii_houses?.map((fh) => (
+                  <button
+                    key={fh.house}
+                    onClick={() => setSelectedFiiHouse(fh.house)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                      selectedFiiHouse === fh.house
+                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    {fh.house} <span className="font-mono-num text-slate-400">({fh.stocks_held})</span>
+                  </button>
+                ))}
+              </div>
+              {(() => {
+                const activeFii = data.fii_houses?.find((h) => h.house === selectedFiiHouse) || data.fii_houses?.[0]
+                if (!activeFii) return null
+                return (
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
+                          <th className="py-1.5 pr-2">Stock</th>
+                          <th className="py-1.5 px-2">Exact Entity</th>
+                          <th className="py-1.5 px-2 text-right">Prev %</th>
+                          <th className="py-1.5 px-2 text-right">Curr %</th>
+                          <th className="py-1.5 pl-2 text-right">QoQ Δ</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {activeFii.holdings.map((m) => (
+                          <tr key={`${activeFii.house}-${m.symbol}`}>
+                            <td className="py-1.5 pr-2">
+                              <button onClick={() => onSelectStock(m.symbol)} className="font-bold text-white hover:text-cyan-300">
+                                {m.symbol}
+                              </button>
+                              {m.owned && <span className="ml-1.5 rounded bg-cyan-500/20 px-1 py-0.5 text-[9px] font-bold text-cyan-200">OWNED</span>}
+                            </td>
+                            <td className="py-1.5 px-2 text-slate-300">{m.entity_name}</td>
+                            <td className="py-1.5 px-2 text-right font-mono-num text-slate-400">{m.prev_pct.toFixed(2)}%</td>
+                            <td className="py-1.5 px-2 text-right font-mono-num font-bold text-white">{m.curr_pct.toFixed(2)}%</td>
+                            <td className={`py-1.5 pl-2 text-right font-mono-num font-bold ${m.chg > 0 ? 'text-emerald-300' : m.chg < 0 ? 'text-rose-300' : 'text-slate-400'}`}>
+                              {m.is_new ? 'NEW ' : ''}{fmtPct(m.chg)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              })()}
             </div>
           )}
         </div>

@@ -404,6 +404,18 @@ def compute_unified_signal(force_refresh: bool = False) -> dict[str, Any]:
                 t_mf -= 0.015
             if abs(t_mf) > 1e-6:
                 tilts.append({"label": f"MF flows ({(_f(mf.get('mf_qoq_chg')) or 0):+.2f}% QoQ, {int(mf.get('active_fresh_entry_count') or 0)} fresh)", "points": round(t_mf * 50.0 * SCORE_GAIN, 1), "value": t_mf})
+            # Reputable FII vs Shell-FPI quality tilt
+            if mf.get("shell_risk_flag"):
+                t_fii = -0.055
+                unv = _f(mf.get("unverified_fii_pct")) or 0.0
+                tilts.append({"label": f"Shell-FPI Risk ({unv:.1f}% unverified offshore, 0% Tier-1)", "points": round(t_fii * 50.0 * SCORE_GAIN, 1), "value": t_fii})
+            else:
+                t1_pct = _f(mf.get("tier1_fii_pct")) or 0.0
+                t1_qoq = _f(mf.get("tier1_fii_qoq")) or 0.0
+                t1_fresh = int(mf.get("tier1_fii_fresh_count") or 0)
+                if t1_fresh > 0 or t1_qoq >= 0.20:
+                    t_fii = float(np.clip(t1_qoq * 0.015 + (0.025 if t1_fresh > 0 else 0.0), 0.01, 0.045))
+                    tilts.append({"label": f"Marquee FII ({t1_pct:.1f}%, {t1_qoq:+.2f}% QoQ, {t1_fresh} fresh)", "points": round(t_fii * 50.0 * SCORE_GAIN, 1), "value": t_fii})
         combined = base_combined + sum(t["value"] for t in tilts)
 
         for e in avail:

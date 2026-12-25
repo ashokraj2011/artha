@@ -2354,6 +2354,32 @@ export interface MfRadarStockRow {
   new_entrants: Array<{ amc: string; curr_pct: number; is_active: boolean; scheme: string }>
   top_buyers: Array<{ amc: string; prev_pct: number; curr_pct: number; chg: number; is_new: boolean }>
   top_sellers: Array<{ amc: string; prev_pct: number; curr_pct: number; chg: number; is_exit: boolean }>
+  fii_quality_grade?: string | null
+  shell_risk_flag?: boolean
+  shell_risk_reason?: string
+  tier1_fii_pct?: number
+  tier1_fii_qoq?: number
+  sovereign_fii_pct?: number
+  passive_fii_pct?: number
+  odi_fii_pct?: number
+  unverified_fii_pct?: number
+  tier1_fii_fresh_count?: number
+  top_tier1_fiis?: Array<{
+    house: string
+    name: string
+    tier: string
+    tier_label: string
+    curr_pct: number
+    chg: number
+    is_new: boolean
+  }>
+  unverified_fiis?: Array<{
+    house: string
+    name: string
+    curr_pct: number
+    chg: number
+    is_shell_hint: boolean
+  }>
 }
 
 export interface MfAmcMove {
@@ -2387,6 +2413,34 @@ export interface MfAmcSummary {
   exits: MfAmcMove[]
 }
 
+export interface FiiHouseMove {
+  symbol: string
+  name: string
+  sector: string
+  owned: boolean
+  price: number | null
+  verdict: string | null
+  prev_pct: number
+  curr_pct: number
+  chg: number
+  is_new: boolean
+  entity_name: string
+  quarter: string
+}
+
+export interface FiiHouseSummary {
+  house: string
+  tier: string
+  tier_label: string
+  stocks_held: number
+  new_count: number
+  increased_count: number
+  owned_overlap_count: number
+  new_entries: FiiHouseMove[]
+  increased: FiiHouseMove[]
+  holdings: FiiHouseMove[]
+}
+
 export interface MfRadarData {
   updated_at: string
   stocks_indexed: number
@@ -2396,12 +2450,19 @@ export interface MfRadarData {
   fresh_entry_stocks_count: number
   active_fresh_entry_stocks_count: number
   amc_count: number
+  fii_indexed_count?: number
+  fii_marquee_count?: number
+  fii_shell_risk_count?: number
   fresh_entries: MfRadarStockRow[]
   top_accumulations: MfRadarStockRow[]
   top_exits: MfRadarStockRow[]
   portfolio_buying: MfRadarStockRow[]
   portfolio_selling: MfRadarStockRow[]
   amcs: MfAmcSummary[]
+  fii_fresh_entries?: MfRadarStockRow[]
+  fii_marquee_accum?: MfRadarStockRow[]
+  fii_shell_warnings?: MfRadarStockRow[]
+  fii_houses?: FiiHouseSummary[]
   monthly_news: Array<{ title: string; source: string; url: string; date: string }>
   scan_job?: MfScanJob | null
 }
@@ -2564,6 +2625,33 @@ export interface MfStockDetailData {
     chg: number
     is_new: boolean
     is_exit: boolean
+  }>
+  fii_quality_grade?: string | null
+  shell_risk_flag?: boolean
+  shell_risk_reason?: string
+  fii_named_total_pct?: number
+  fii_named_qoq_chg?: number
+  tier1_fii_pct?: number
+  tier1_fii_qoq?: number
+  sovereign_fii_pct?: number
+  passive_fii_pct?: number
+  odi_fii_pct?: number
+  unverified_fii_pct?: number
+  tier1_fii_count?: number
+  tier1_fii_fresh_count?: number
+  fii_holders?: Array<{
+    name: string
+    house: string
+    tier: string
+    tier_label: string
+    is_reputable: boolean
+    is_shell_hint: boolean
+    prev_pct: number
+    curr_pct: number
+    chg: number
+    is_new: boolean
+    is_exit: boolean
+    action: string
   }>
 }
 

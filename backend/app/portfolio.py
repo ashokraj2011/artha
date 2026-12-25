@@ -731,8 +731,8 @@ def invalidate_holdings_dependent_caches(warm_fast_engines: bool = True) -> list
     if warm_fast_engines:
         def _warm() -> None:
             try:
-                from .unified_signal import compute_unified_signals
-                compute_unified_signals(force_refresh=True)
+                from .unified_signal import compute_unified_signal
+                compute_unified_signal(force_refresh=True)
             except Exception as exc:
                 logger.warning("Background AUS warm after holdings update failed: %s", exc)
             try:
