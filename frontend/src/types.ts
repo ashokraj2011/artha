@@ -3679,3 +3679,118 @@ export interface UnifiedSignalData {
   champion: UnifiedChampion
   stocks: UnifiedStockRow[]
 }
+
+export interface WeeklyRotatorSlot {
+  slot: number
+  slot_status: string
+  symbol: string
+  name: string
+  sector: string
+  industry: string
+  industry_rank: number | null
+  cap_bucket: string
+  owned: boolean
+  turnover_cr: number
+  fii_quality_grade: string | null
+  price: number
+  day_chg_pct: number
+  rsi14: number
+  atr14_pct: number
+  rvol: number
+  vs_dma20_pct: number
+  vs_dma50_pct: number
+  aus: number
+  short_score: number
+  swing_score: number
+  conviction: number
+  rotator_score: number
+  stop_pct: number
+  stop_loss: number
+  target_1: number
+  target_2: number
+  max_chase_price: number
+  blended_rr: number
+  time_stop_days: number
+  top_drivers: string[]
+  allocated_inr: number
+  suggested_qty: number
+  max_risk_inr: number
+  est_profit_inr: number
+  standby_note?: string
+}
+
+export interface WeeklyRotatorBacktest {
+  updated_at: string
+  period: string
+  universe_tested: number
+  cost_round_trip_pct: number
+  total_return_pct: number
+  nifty_return_pct: number
+  alpha_pct: number
+  total_trades: number
+  win_rate_pct: number
+  avg_win_pct: number
+  avg_loss_pct: number
+  profit_factor: number
+  max_drawdown_pct: number
+  sharpe: number
+  avg_hold_days: number
+  equity_curve: Array<{ date: string; rotator_pct: number; nifty_pct: number }>
+  recent_trades: Array<{
+    symbol: string
+    sector: string
+    entry_date: string
+    exit_date: string
+    entry_px: number
+    exit_px: number
+    ret_pct: number
+    pnl_inr: number
+    hold_days: number
+    reason: string
+  }>
+}
+
+export interface WeeklyRotatorData {
+  updated_at: string
+  elapsed_seconds: number
+  capital_inr: number
+  slot_size_inr: number
+  deployed_inr: number
+  cash_buffer_inr: number
+  regime: {
+    mode: 'GREEN' | 'CAUTION' | 'DEFENSIVE'
+    active_slots: number
+    max_slots: number
+    deploy_pct: number
+    nifty_close: number | null
+    nifty_dma20: number | null
+    nifty_dma50: number | null
+    nifty_above_20dma: boolean
+    vix_close: number | null
+    note: string
+  }
+  rules: {
+    max_slots: number
+    stop_loss_rule: string
+    target_1_pct: number
+    target_2_pct: number
+    gap_guard_pct: number
+    time_stop_days: number
+    max_per_sector: number
+    rsi_band: string
+    dma20_band: string
+  }
+  slots: WeeklyRotatorSlot[]
+  standby: WeeklyRotatorSlot[]
+  filtered_out: Array<{
+    symbol: string
+    aus: number
+    price: number
+    rsi14: number
+    vs_dma20_pct: number
+    reasons: string[]
+  }>
+  candidates_scanned: number
+  candidates_passed: number
+  backtest: WeeklyRotatorBacktest | null
+}

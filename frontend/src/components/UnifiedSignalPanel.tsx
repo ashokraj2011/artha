@@ -1,7 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { Layers, RefreshCw, Scale, ShieldAlert, Trophy } from 'lucide-react'
+import { Layers, RefreshCw, Repeat, Scale, ShieldAlert, Trophy } from 'lucide-react'
 import { fetchUnifiedSignal } from '../api'
 import type { UnifiedSignalData, UnifiedStockRow } from '../types'
+import { WeeklyRotatorCard } from './WeeklyRotatorCard'
 
 interface UnifiedSignalPanelProps {
   onSelectStock: (symbol: string) => void
@@ -77,6 +78,7 @@ export function UnifiedSignalPanel({ onSelectStock }: UnifiedSignalPanelProps) {
   const [capFilter, setCapFilter] = useState<'ALL' | 'Large' | 'Mid' | 'Small' | 'Micro'>('ALL')
   const [search, setSearch] = useState('')
   const [openSym, setOpenSym] = useState<string | null>(null)
+  const [viewMode, setViewMode] = useState<'unified' | 'rotator'>('unified')
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true)
@@ -129,6 +131,36 @@ export function UnifiedSignalPanel({ onSelectStock }: UnifiedSignalPanelProps) {
 
   return (
     <div className="space-y-6">
+      {/* VIEW SWITCHER: UNIFIED SIGNAL vs WEEKLY 3-SLOT ROTATOR */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900/80 p-1 text-xs font-bold">
+          <button
+            onClick={() => setViewMode('unified')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition ${
+              viewMode === 'unified'
+                ? 'border border-indigo-400/50 bg-indigo-500/20 text-indigo-100'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" /> Unified Signal (All {data.stocks_scored})
+          </button>
+          <button
+            onClick={() => setViewMode('rotator')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition ${
+              viewMode === 'rotator'
+                ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Repeat className="h-3.5 w-3.5" /> Weekly 3-Slot Rotator (5–10% Swing)
+          </button>
+        </div>
+      </div>
+
+      {viewMode === 'rotator' ? (
+        <WeeklyRotatorCard onSelectStock={onSelectStock} />
+      ) : (
+        <>
       {/* HERO */}
       <div className="rounded-2xl border border-indigo-500/35 bg-gradient-to-br from-[#0E1030] via-[#0C1324] to-[#0A1424] p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -384,6 +416,8 @@ export function UnifiedSignalPanel({ onSelectStock }: UnifiedSignalPanelProps) {
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   )
 }

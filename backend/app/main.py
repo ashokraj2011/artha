@@ -1005,3 +1005,24 @@ def unified_signal_grade_endpoint() -> dict:
     from .unified_signal import log_and_grade_unified
 
     return log_and_grade_unified()
+
+
+# ---------------------------------------------------------------------------
+# Weekly 3-Slot Tactical Swing Rotator (5-10% Swing / -3.5% Hard Stop)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/rotator")
+def weekly_rotator_endpoint(
+    capital: float = Query(default=1_500_000.0, ge=100_000.0, le=50_000_000.0),
+    refresh: bool = Query(default=False),
+) -> dict:
+    from .weekly_rotator import compute_weekly_rotator
+
+    return compute_weekly_rotator(capital_inr=capital, force_refresh=refresh)
+
+
+@app.post("/api/rotator/backtest")
+def weekly_rotator_backtest_endpoint(refresh: bool = Query(default=True)) -> dict:
+    from .weekly_rotator import run_rotator_backtest
+
+    return run_rotator_backtest(force_refresh=refresh)

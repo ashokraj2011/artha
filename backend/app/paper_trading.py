@@ -133,6 +133,11 @@ STRATEGY_DEFS: list[dict[str, str]] = [
         "name": "Unified Signal (AUS)",
         "description": "Artha Unified Signal: every engine weighted by its measured out-of-sample & live edge, de-correlated, split into short/swing heads, with shock & IPS gates. Buys AUS Strong Buy / Buy only.",
     },
+    {
+        "id": "weekly_rotator",
+        "name": "Weekly 3-Slot Rotator",
+        "description": "OOS-verified 3-slot Stage-2 pullback rotator targeting +7%/+14% with 2.2× ATR noise-proof stops, RSI 38–66 anti-chase filter, max 1 stock per sector, NIFTY 50DMA cash guard, and 20-day time stop.",
+    },
 ]
 STRATEGY_IDS = [d["id"] for d in STRATEGY_DEFS]
 
@@ -653,7 +658,26 @@ def _build_candidates(signal_date: Optional[str] = None) -> tuple[dict[str, list
     except Exception as exc:
         logger.warning("Paper trading: Unified Signal failed: %s", exc)
 
-    # 13. RL Contextual Bandit Meta-Allocator (LinUCB over all base arms)
+    # 13. Weekly 3-Slot Swing Rotator (Bot #14) — mechanical 5-10% target / -3.5% stop
+    try:
+        from .weekly_rotator import compute_weekly_rotator
+
+        rot_res = compute_weekly_rotator(force_refresh=True)
+        for s in rot_res.get("slots") or []:
+            if s.get("slot_status") == "ACTIVE" and s.get("price"):
+                cands["weekly_rotator"].append(_candidate(
+                    s["symbol"], s["price"],
+                    float(s.get("rotator_score") or s.get("aus") or 75.0),
+                    s.get("stop_loss"), s.get("target_2"),
+                    f"Slot #{s['slot']} · AUS {s['aus']:.0f} · RSI {s['rsi14']:.0f} · T1 ₹{s['target_1']} / T2 ₹{s['target_2']}",
+                    s.get("sector", ""),
+                    max_hold=20,
+                ))
+        cands["weekly_rotator"].sort(key=lambda c: c["score"], reverse=True)
+    except Exception as exc:
+        logger.warning("Paper trading: Weekly 3-Slot Rotator failed: %s", exc)
+
+    # 14. RL Contextual Bandit Meta-Allocator (LinUCB over all base arms)
     try:
         s_date = signal_date or _signal_session_date()
         rl_cands, rl_meta = build_bandit_candidates(cands, s_date, fluid_data=fluid, global_echo_data=echo_data)

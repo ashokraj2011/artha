@@ -672,3 +672,15 @@ export async function fetchUnifiedSignal(refresh = false): Promise<import('./typ
   if (!res.ok) throw new Error('Failed to load Artha Unified Signal')
   return res.json()
 }
+
+export async function fetchWeeklyRotator(capital = 1_500_000, refresh = false): Promise<import('./types').WeeklyRotatorData> {
+  const res = await fetch(`${API_BASE}/rotator?capital=${encodeURIComponent(capital)}&refresh=${refresh ? 'true' : 'false'}`)
+  if (!res.ok) throw new Error('Failed to load Weekly 3-Slot Rotator')
+  return res.json()
+}
+
+export async function runWeeklyRotatorBacktest(): Promise<import('./types').WeeklyRotatorBacktest> {
+  const res = await fetch(`${API_BASE}/rotator/backtest?refresh=true`, { method: 'POST' })
+  if (!res.ok) throw new Error('Failed to run Weekly Rotator backtest')
+  return res.json()
+}
