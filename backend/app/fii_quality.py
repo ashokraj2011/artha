@@ -26,6 +26,7 @@ from typing import Any, Optional
 SOVEREIGN_RULES: list[tuple[str, str]] = [
     ("government of singapore", "GIC (Govt of Singapore)"),
     ("gic private", "GIC (Govt of Singapore)"),
+    ("bricklayers investment", "GIC (Govt of Singapore)"),
     ("monetary authority of singapore", "MAS (Singapore)"),
     ("government pension fund global", "Norges Bank (Norway SWF)"),
     ("norges bank", "Norges Bank (Norway SWF)"),
@@ -143,6 +144,7 @@ TIER1_ACTIVE_RULES: list[tuple[str, str]] = [
     ("prosus", "Prosus"),
     ("antfin", "Ant Group"),
     ("suzuki motor", "Strategic Foreign Corp"),
+    ("cintra ", "Cintra / Ferrovial (Strategic)"),
     ("berkshire", "Berkshire Hathaway"),
     ("wipro", "Strategic Corp"),
     ("kuwait", "Kuwait Institutional"),
